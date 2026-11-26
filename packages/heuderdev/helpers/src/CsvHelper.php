@@ -3322,10 +3322,19 @@ class CsvHelper
      * - dry_run:     true = só lê, converte e valida, sem gravar;
      * - atomic:      true = tudo ou nada (qualquer erro desfaz tudo);
      * - orm:         opções do OrmTables (casts, primaryKey...).
+     * - bulk:            true = cada lote (chunk_size) vira UM INSERT
+     *                    multi-linha (OrmBase::insertMany). Muito mais
+     *                    rápido em arquivos grandes; um erro no banco
+     *                    descarta o lote inteiro, e não só a linha.
+     *                    Só no mode 'insert'. Padrão: false.
+     * - truncate_before: true = apaga todas as linhas da tabela antes de
+     *                    gravar, na mesma transação (exige atomic).
+     *                    Com orm.softDeletes, só marca deleted_at.
+     *                    Padrão: false.
      *
      * Os valores são convertidos pelos tipos detectados (convert = true
-     * por padrão). Cada linha é gravada num savepoint: uma linha com
-     * erro é registrada no relatório sem desfazer as outras do lote.
+     * por padrão). Sem bulk, cada linha é gravada num savepoint: uma linha
+     * com erro é registrada no relatório sem desfazer as outras do lote.
      */
     public static function import($path, $table, $baseDirectory = null, array $options = array())
     {
@@ -3350,6 +3359,17 @@ class CsvHelper
 
             if ($mode === 'upsert' && empty($uniqueBy)) {
                 throw new InvalidArgumentException('O modo upsert exige a opção unique_by.');
+            }
+
+            $bulk = !empty($options['bulk']);
+            $truncateBefore = !empty($options['truncate_before']);
+
+            if ($bulk && $mode === 'upsert') {
+                throw new InvalidArgumentException('A opção bulk só funciona no modo insert.');
+            }
+
+            if ($truncateBefore && empty($options['atomic'])) {
+                throw new InvalidArgumentException('A opção truncate_before exige atomic = true.');
             }
 
             $defaults = isset($options['defaults']) ? (array) $options['defaults'] : array();
@@ -3414,9 +3434,66 @@ class CsvHelper
 
             $totals = array('inserted' => 0, 'updated' => 0);
 
-            $callback = function (array $chunk) use ($orm, $db, $mode, $uniqueBy, $defaults, $dryRun, $stopOnError, &$totals) {
+            $callback = function (array $chunk) use ($orm, $db, $mode, $uniqueBy, $defaults, $dryRun, $stopOnError, $bulk, &$totals) {
                 if ($dryRun) {
                     return array('success_rows' => count($chunk));
+                }
+
+                if ($bulk) {
+                    if (empty($chunk)) {
+                        return array('success_rows' => 0);
+                    }
+
+                    $linhas = array();
+
+                    foreach ($chunk as $item) {
+                        $linhas[] = array_merge($defaults, $item['data']);
+                    }
+
+                    try {
+                        /*
+                         * Um savepoint por lote (não por linha): no PostgreSQL,
+                         * um INSERT que falha dentro da transação do atomic
+                         * aborta a transação inteira, e todos os lotes
+                         * seguintes falhariam com "current transaction is
+                         * aborted". O savepoint isola a falha neste lote.
+                         */
+                        DbTransactionHelper::run(function () use ($orm, $linhas) {
+                            $orm->insertMany($linhas);
+                        }, array('connection' => $db, 'retries' => 0));
+
+                        $totals['inserted'] += count($linhas);
+
+                        return array('success_rows' => count($linhas));
+                    } catch (Throwable $error) {
+                        $primeira = reset($chunk);
+                        $ultima = end($chunk);
+
+                        $message = self::databaseErrorMessage($error);
+
+                        self::log('warning', 'Falha ao gravar lote do CSV.', array(
+                            'linha_inicial' => $primeira['line'],
+                            'linha_final' => $ultima['line'],
+                            'erro' => $error->getMessage(),
+                            'anterior' => $error->getPrevious() ? $error->getPrevious()->getMessage() : null
+                        ));
+
+                        if ($stopOnError) {
+                            throw new CsvHelperException(
+                                'Importação interrompida no lote das linhas ' . $primeira['line'] . ' a ' . $ultima['line'] . ': ' . $message
+                            );
+                        }
+
+                        return array(
+                            'success_rows' => 0,
+                            'skipped_rows' => count($chunk),
+                            'errors' => array(array(
+                                'line' => $primeira['line'],
+                                'message' => 'Lote das linhas ' . $primeira['line'] . ' a ' . $ultima['line'] . ' não gravado: ' . $message,
+                                'data' => array('first_line' => $primeira['line'], 'last_line' => $ultima['line'])
+                            ))
+                        );
+                    }
                 }
 
                 $outcome = null;
@@ -3507,12 +3584,20 @@ class CsvHelper
             };
 
             $rolledBack = false;
+            $truncated = false;
 
             if (!empty($options['atomic']) && !$dryRun) {
                 $result = null;
 
                 try {
-                    DbTransactionHelper::run(function () use ($run, &$result) {
+                    DbTransactionHelper::run(function () use ($run, $orm, $truncateBefore, &$result, &$truncated) {
+                        // DELETE, e não TRUNCATE: no MySQL o TRUNCATE faz commit implícito e impede o rollback.
+                        if ($truncateBefore) {
+                            $limpar = clone $orm;
+                            $limpar->allowMassOperation()->deleteWhere();
+                            $truncated = true;
+                        }
+
                         $result = $run();
 
                         if (!$result['success']) {
@@ -3532,6 +3617,7 @@ class CsvHelper
             $result['data']['inserted_rows'] = $rolledBack ? 0 : $totals['inserted'];
             $result['data']['updated_rows'] = $rolledBack ? 0 : $totals['updated'];
             $result['data']['rolled_back'] = $rolledBack;
+            $result['data']['truncated'] = $truncated && !$rolledBack;
 
             // Colunas do CSV que não existem na tabela (o ORM as descarta).
             $ignored = array();

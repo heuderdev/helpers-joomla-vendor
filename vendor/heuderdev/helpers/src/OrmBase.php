@@ -1492,6 +1492,74 @@ class OrmBase
         }, 'Erro ao criar múltiplos registros');
     }
 
+    /*
+     * Grava várias linhas num único INSERT multi-linha. Não relê os
+     * registros (não usa find), então funciona em tabela sem chave
+     * primária. Devolve o número de linhas gravadas.
+     *
+     * Cada linha passa pelas mesmas regras do create() (colunas válidas,
+     * fillable, guarded, timestamps e casts). As colunas são a união das
+     * chaves de todas as linhas; a coluna ausente numa linha vai como NULL.
+     *
+     * Não abre transação: um INSERT único já é atômico, e a transação
+     * maior fica com quem chama. Também não divide a lista: lotes muito
+     * grandes podem passar do max_allowed_packet do MySQL (até 1000 linhas
+     * com 15 a 20 colunas fica bem abaixo do limite padrão).
+     */
+    public function insertMany(array $linhas)
+    {
+        if (empty($linhas)) {
+            return 0;
+        }
+
+        return $this->executar(function () use ($linhas) {
+            $preparadas = [];
+            $colunas = [];
+
+            foreach ($linhas as $linha) {
+                $dados = $this->prepararDadosParaGravar((array) $linha, true);
+
+                foreach (array_keys($dados) as $coluna) {
+                    if (!isset($colunas[$coluna])) {
+                        $colunas[$coluna] = true;
+                    }
+                }
+
+                $preparadas[] = $dados;
+            }
+
+            if (empty($colunas)) {
+                return 0;
+            }
+
+            $colunas = array_keys($colunas);
+            $valores = [];
+
+            foreach ($preparadas as $dados) {
+                $linhaSql = [];
+
+                foreach ($colunas as $coluna) {
+                    $linhaSql[] = array_key_exists($coluna, $dados)
+                        ? $this->valorSql($dados[$coluna])
+                        : 'NULL';
+                }
+
+                $valores[] = '(' . implode(', ', $linhaSql) . ')';
+            }
+
+            $sql = 'INSERT INTO ' . $this->db->quoteName($this->table) .
+                ' (' . implode(', ', array_map([$this->db, 'quoteName'], $colunas)) . ')' .
+                ' VALUES ' . implode(', ', $valores);
+
+            $this->db->setQuery($sql);
+            $this->db->execute();
+
+            $afetadas = (int) $this->db->getAffectedRows();
+
+            return $afetadas > 0 ? $afetadas : count($preparadas);
+        }, 'Erro ao gravar registros em lote');
+    }
+
     public function firstOrCreate(
         array $condicoes,
         array $dadosAdicionais = []
