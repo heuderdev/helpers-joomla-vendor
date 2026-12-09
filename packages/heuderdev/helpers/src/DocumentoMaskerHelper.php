@@ -27,11 +27,19 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  *   DocumentoMaskerHelper::formatar('52998224725');        // '529.982.247-25'
  *   DocumentoMaskerHelper::formatar('12ABC34501DE35');     // '12.ABC.345\/01DE-35'
  *
- * mascarar() e formatar(): documento inválido volta como a constante
- * CPF_INVALIDO ou CNPJ_INVALIDO. paraBanco(): inválido volta null, para
- * nunca gravar a constante de erro numa coluna.
+ * mascarar() e formatar(): documento inválido volta como a mensagem de erro,
+ * por padrão as constantes CPF_INVALIDO e CNPJ_INVALIDO. paraBanco():
+ * inválido volta null, para nunca gravar a mensagem de erro numa coluna.
+ *
+ * Trocar as mensagens:
+ *   // numa chamada: texto (vale para CPF e CNPJ) ou array por tipo
+ *   DocumentoMaskerHelper::mascarar('123', false, 'Documento inválido');
+ *   DocumentoMaskerHelper::formatar('123', false, array('cpf' => 'CPF incorreto'));
+ *   // para o processo todo (bootstrap); resetMensagens() volta ao padrão
+ *   DocumentoMaskerHelper::setMensagens(array('cpf' => 'CPF incorreto', 'cnpj' => 'CNPJ incorreto'));
+ *
  * Com $lancarExcecao = true, lança DocumentoMaskerHelperException (filha de
- * InvalidArgumentException). A mensagem da exceção não traz o documento,
+ * InvalidArgumentException), com a mesma mensagem. Ela não traz o documento,
  * para não vazar dado pessoal em log.
  *
  * Nomes de método no PHP não diferenciam maiúsculas: validarCPF() e
@@ -62,15 +70,22 @@ final class DocumentoMaskerHelper
 
     private static $pesosCnpjDv2 = array(6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2);
 
+    // Mensagens de documento inválido em uso (setMensagens() troca para todo o processo).
+    private static $mensagens = array(
+        self::TIPO_CPF => self::CPF_INVALIDO,
+        self::TIPO_CNPJ => self::CNPJ_INVALIDO
+    );
+
     // ------------------------------------------------------------------
     // API pública
     // ------------------------------------------------------------------
 
     /*
      * Valida e mascara CPF ou CNPJ (numérico ou alfanumérico).
-     * Inválido: devolve CPF_INVALIDO / CNPJ_INVALIDO ou lança exceção.
+     * Inválido: devolve a mensagem de erro (padrão CPF_INVALIDO / CNPJ_INVALIDO;
+     * troque com $mensagens ou setMensagens()) ou lança exceção.
      */
-    public static function mascarar($documento, $lancarExcecao = false)
+    public static function mascarar($documento, $lancarExcecao = false, $mensagens = null)
     {
         $limpo = self::limpar($documento);
 
@@ -82,18 +97,18 @@ final class DocumentoMaskerHelper
             return self::formatarMascaraCnpj($limpo);
         }
 
-        return self::falhar(self::identificarErro($limpo), $lancarExcecao);
+        return self::falhar(self::identificarErro($limpo), $lancarExcecao, $mensagens);
     }
 
     /*
      * Mascara só CPF, no formato 123.***.***-09.
      */
-    public static function mascararCpf($cpf, $lancarExcecao = false)
+    public static function mascararCpf($cpf, $lancarExcecao = false, $mensagens = null)
     {
         $limpo = self::limpar($cpf);
 
         if (!self::cpfValido($limpo)) {
-            return self::falhar(self::CPF_INVALIDO, $lancarExcecao);
+            return self::falhar(self::TIPO_CPF, $lancarExcecao, $mensagens);
         }
 
         return self::formatarMascaraCpf($limpo);
@@ -102,12 +117,12 @@ final class DocumentoMaskerHelper
     /*
      * Mascara só CNPJ (numérico ou alfanumérico), no formato 12.3**.***\/****-90.
      */
-    public static function mascararCnpj($cnpj, $lancarExcecao = false)
+    public static function mascararCnpj($cnpj, $lancarExcecao = false, $mensagens = null)
     {
         $limpo = self::limpar($cnpj);
 
         if (!self::cnpjValido($limpo)) {
-            return self::falhar(self::CNPJ_INVALIDO, $lancarExcecao);
+            return self::falhar(self::TIPO_CNPJ, $lancarExcecao, $mensagens);
         }
 
         return self::formatarMascaraCnpj($limpo);
@@ -147,7 +162,7 @@ final class DocumentoMaskerHelper
      * '12.abc.345/01de-35' => '12ABC34501DE35'.
      * Inválido: null, ou DocumentoMaskerHelperException com $lancarExcecao.
      */
-    public static function paraBanco($documento, $lancarExcecao = false)
+    public static function paraBanco($documento, $lancarExcecao = false, $mensagens = null)
     {
         $limpo = self::limpar($documento);
 
@@ -156,7 +171,7 @@ final class DocumentoMaskerHelper
         }
 
         if ($lancarExcecao) {
-            throw new DocumentoMaskerHelperException(self::identificarErro($limpo));
+            self::falhar(self::identificarErro($limpo), true, $mensagens);
         }
 
         return null;
@@ -165,9 +180,9 @@ final class DocumentoMaskerHelper
     /*
      * Documento completo com a máscara, para exibir:
      * CPF 529.982.247-25, CNPJ 11.222.333/0001-81 ou 12.ABC.345/01DE-35.
-     * Inválido: CPF_INVALIDO / CNPJ_INVALIDO ou exceção.
+     * Inválido: mensagem de erro (como em mascarar()) ou exceção.
      */
-    public static function formatar($documento, $lancarExcecao = false)
+    public static function formatar($documento, $lancarExcecao = false, $mensagens = null)
     {
         $limpo = self::limpar($documento);
 
@@ -179,18 +194,18 @@ final class DocumentoMaskerHelper
             return self::formatarCompletoCnpj($limpo);
         }
 
-        return self::falhar(self::identificarErro($limpo), $lancarExcecao);
+        return self::falhar(self::identificarErro($limpo), $lancarExcecao, $mensagens);
     }
 
     /*
      * Só CPF completo: 529.982.247-25.
      */
-    public static function formatarCpf($cpf, $lancarExcecao = false)
+    public static function formatarCpf($cpf, $lancarExcecao = false, $mensagens = null)
     {
         $limpo = self::limpar($cpf);
 
         if (!self::cpfValido($limpo)) {
-            return self::falhar(self::CPF_INVALIDO, $lancarExcecao);
+            return self::falhar(self::TIPO_CPF, $lancarExcecao, $mensagens);
         }
 
         return self::formatarCompletoCpf($limpo);
@@ -199,12 +214,12 @@ final class DocumentoMaskerHelper
     /*
      * Só CNPJ completo (numérico ou alfanumérico): 11.222.333/0001-81.
      */
-    public static function formatarCnpj($cnpj, $lancarExcecao = false)
+    public static function formatarCnpj($cnpj, $lancarExcecao = false, $mensagens = null)
     {
         $limpo = self::limpar($cnpj);
 
         if (!self::cnpjValido($limpo)) {
-            return self::falhar(self::CNPJ_INVALIDO, $lancarExcecao);
+            return self::falhar(self::TIPO_CNPJ, $lancarExcecao, $mensagens);
         }
 
         return self::formatarCompletoCnpj($limpo);
@@ -238,6 +253,42 @@ final class DocumentoMaskerHelper
         $limpo = preg_replace('/[^A-Z0-9]/', '', $texto);
 
         return $limpo === null ? '' : $limpo;
+    }
+
+    // ------------------------------------------------------------------
+    // Mensagens de erro
+    // ------------------------------------------------------------------
+
+    /*
+     * Troca as mensagens padrão de documento inválido para o processo todo
+     * (por exemplo, no bootstrap do componente). Aceita as mesmas formas do
+     * parâmetro $mensagens: texto (as duas) ou array('cpf' => ..., 'cnpj' => ...).
+     * A chave que não vier continua como está.
+     */
+    public static function setMensagens($mensagens)
+    {
+        foreach (self::normalizarMensagens($mensagens) as $tipo => $texto) {
+            self::$mensagens[$tipo] = $texto;
+        }
+    }
+
+    /*
+     * Volta às constantes CPF_INVALIDO e CNPJ_INVALIDO.
+     */
+    public static function resetMensagens()
+    {
+        self::$mensagens = array(
+            self::TIPO_CPF => self::CPF_INVALIDO,
+            self::TIPO_CNPJ => self::CNPJ_INVALIDO
+        );
+    }
+
+    /*
+     * Mensagens em uso: array('cpf' => ..., 'cnpj' => ...).
+     */
+    public static function mensagens()
+    {
+        return self::$mensagens;
     }
 
     // ------------------------------------------------------------------
@@ -313,19 +364,73 @@ final class DocumentoMaskerHelper
     private static function identificarErro($limpo)
     {
         if ($limpo === '' || (ctype_digit($limpo) && strlen($limpo) <= 11)) {
-            return self::CPF_INVALIDO;
+            return self::TIPO_CPF;
         }
 
-        return self::CNPJ_INVALIDO;
+        return self::TIPO_CNPJ;
     }
 
-    private static function falhar($erro, $lancarExcecao)
+    /*
+     * Devolve (ou lança) a mensagem de erro do tipo ('cpf' ou 'cnpj').
+     */
+    private static function falhar($tipo, $lancarExcecao, $mensagens)
     {
+        $erro = self::mensagemErro($tipo, $mensagens);
+
         if ($lancarExcecao) {
             throw new DocumentoMaskerHelperException($erro);
         }
 
         return $erro;
+    }
+
+    /*
+     * Ordem: mensagem da chamada > setMensagens() > constante.
+     * $mensagens: null, texto (vale para CPF e CNPJ) ou
+     * array('cpf' => '...', 'cnpj' => '...'), com uma ou as duas chaves.
+     */
+    private static function mensagemErro($tipo, $mensagens)
+    {
+        $daChamada = self::normalizarMensagens($mensagens);
+
+        if (isset($daChamada[$tipo])) {
+            return $daChamada[$tipo];
+        }
+
+        return self::$mensagens[$tipo];
+    }
+
+    private static function normalizarMensagens($mensagens)
+    {
+        if ($mensagens === null) {
+            return array();
+        }
+
+        if (is_string($mensagens)) {
+            return array(self::TIPO_CPF => $mensagens, self::TIPO_CNPJ => $mensagens);
+        }
+
+        if (!is_array($mensagens)) {
+            throw new TypeError('DocumentoMaskerHelper: mensagens devem ser texto, array ou null; recebido ' . gettype($mensagens) . '.');
+        }
+
+        $saida = array();
+
+        foreach ($mensagens as $chave => $texto) {
+            $chave = strtolower((string) $chave);
+
+            if ($chave !== self::TIPO_CPF && $chave !== self::TIPO_CNPJ) {
+                throw new InvalidArgumentException("DocumentoMaskerHelper: chave de mensagem desconhecida '{$chave}'. Use 'cpf' ou 'cnpj'.");
+            }
+
+            if (!is_string($texto)) {
+                throw new TypeError("DocumentoMaskerHelper: a mensagem '{$chave}' deve ser texto.");
+            }
+
+            $saida[$chave] = $texto;
+        }
+
+        return $saida;
     }
 
     private static function formatarMascaraCpf($limpo)
