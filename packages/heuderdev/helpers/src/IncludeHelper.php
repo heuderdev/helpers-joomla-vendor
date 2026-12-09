@@ -52,7 +52,8 @@ class IncludeHelper
         'UserHelper'          => array('OrmTables', 'LogHelper'),
         'SheetToTableHelper'  => array('OrmTables', 'DbConnectionHelper', 'DbTransactionHelper', 'ValidationHelper', 'LogHelper'),
         'ArrayHelper'         => array(),
-        'BackupDatabaseHelper' => array('PlatformHelper', 'DbConnectionHelper')
+        'BackupDatabaseHelper' => array('PlatformHelper', 'DbConnectionHelper'),
+        'DocumentoMaskerHelper' => array()
     );
 
     /**
@@ -78,7 +79,8 @@ class IncludeHelper
         'HttpHelperException'   => 'HttpHelper',
         'LockHelperException'   => 'LockHelper',
         'SheetToTableException' => 'SheetToTableHelper',
-        'SheetToTableRollback'  => 'SheetToTableHelper'
+        'SheetToTableRollback'  => 'SheetToTableHelper',
+        'DocumentoMaskerHelperException' => 'DocumentoMaskerHelper'
     );
 
     /**

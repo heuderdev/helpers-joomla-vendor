@@ -19,6 +19,8 @@ return array(
     'DateHelper' => $vendorDir . '/heuderdev/helpers/src/DateHelper.php',
     'DbConnectionHelper' => $vendorDir . '/heuderdev/helpers/src/DbConnectionHelper.php',
     'DbTransactionHelper' => $vendorDir . '/heuderdev/helpers/src/DbTransactionHelper.php',
+    'DocumentoMaskerHelper' => $vendorDir . '/heuderdev/helpers/src/DocumentoMaskerHelper.php',
+    'DocumentoMaskerHelperException' => $vendorDir . '/heuderdev/helpers/src/DocumentoMaskerHelper.php',
     'EmailSendHelper' => $vendorDir . '/heuderdev/helpers/src/EmailSendHelper.php',
     'ExportHelper' => $vendorDir . '/heuderdev/helpers/src/ExportHelper.php',
     'FileHelper' => $vendorDir . '/heuderdev/helpers/src/FileHelper.php',
