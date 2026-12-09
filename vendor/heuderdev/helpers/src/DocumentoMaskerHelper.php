@@ -14,13 +14,28 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  *   DocumentoMaskerHelper::mascarar('11.222.333/0001-81'); // '11.2**.***\/****-81'
  *   DocumentoMaskerHelper::mascarar('12ABC34501DE35');     // '12.A**.***\/****-35'
  *   DocumentoMaskerHelper::mascarar('111');                // 'CPF-INVÁLIDO'
- *   DocumentoMaskerHelper::validar('11.222.333/0001-81');  // true
+ *   DocumentoMaskerHelper::validar('11.222.333/0001-81');  // true (CPF ou CNPJ)
+ *   DocumentoMaskerHelper::validarCPF('529.982.247-25');   // true
+ *   DocumentoMaskerHelper::validarCNPJ('12.ABC.345/01DE-35'); // true
  *   DocumentoMaskerHelper::tipo('11222333000181');         // 'cnpj'
  *
- * Documento inválido volta como a constante CPF_INVALIDO ou CNPJ_INVALIDO.
+ *   // Gravar no banco: só o documento válido, sem pontuação (null se inválido)
+ *   DocumentoMaskerHelper::paraBanco('529.982.247-25');    // '52998224725'
+ *   DocumentoMaskerHelper::paraBanco('12.abc.345/01de-35'); // '12ABC34501DE35'
+ *
+ *   // Mostrar completo no front-end
+ *   DocumentoMaskerHelper::formatar('52998224725');        // '529.982.247-25'
+ *   DocumentoMaskerHelper::formatar('12ABC34501DE35');     // '12.ABC.345\/01DE-35'
+ *
+ * mascarar() e formatar(): documento inválido volta como a constante
+ * CPF_INVALIDO ou CNPJ_INVALIDO. paraBanco(): inválido volta null, para
+ * nunca gravar a constante de erro numa coluna.
  * Com $lancarExcecao = true, lança DocumentoMaskerHelperException (filha de
  * InvalidArgumentException). A mensagem da exceção não traz o documento,
  * para não vazar dado pessoal em log.
+ *
+ * Nomes de método no PHP não diferenciam maiúsculas: validarCPF() e
+ * validarCpf() são o mesmo método, e as duas formas funcionam.
  *
  * Diferença para o ValidationHelper: as regras 'cpf' e 'cnpj' de lá aceitam
  * só dígitos; este helper aceita também o CNPJ alfanumérico e mascara.
@@ -110,18 +125,89 @@ final class DocumentoMaskerHelper
 
     /*
      * CPF pelo Módulo 11 oficial. Aceita com ou sem pontuação.
+     * validarCpf() também funciona (nome de método não diferencia maiúsculas).
      */
-    public static function validarCpf($cpf)
+    public static function validarCPF($cpf)
     {
         return self::cpfValido(self::limpar($cpf));
     }
 
     /*
      * CNPJ numérico (antigo) ou alfanumérico (novo), Módulo 11 com ASCII - 48.
+     * validarCnpj() também funciona.
      */
-    public static function validarCnpj($cnpj)
+    public static function validarCNPJ($cnpj)
     {
         return self::cnpjValido(self::limpar($cnpj));
+    }
+
+    /*
+     * Documento válido sem pontuação e em maiúsculas, pronto para gravar
+     * numa coluna VARCHAR(14): '529.982.247-25' => '52998224725',
+     * '12.abc.345/01de-35' => '12ABC34501DE35'.
+     * Inválido: null, ou DocumentoMaskerHelperException com $lancarExcecao.
+     */
+    public static function paraBanco($documento, $lancarExcecao = false)
+    {
+        $limpo = self::limpar($documento);
+
+        if (self::cpfValido($limpo) || self::cnpjValido($limpo)) {
+            return $limpo;
+        }
+
+        if ($lancarExcecao) {
+            throw new DocumentoMaskerHelperException(self::identificarErro($limpo));
+        }
+
+        return null;
+    }
+
+    /*
+     * Documento completo com a máscara, para exibir:
+     * CPF 529.982.247-25, CNPJ 11.222.333/0001-81 ou 12.ABC.345/01DE-35.
+     * Inválido: CPF_INVALIDO / CNPJ_INVALIDO ou exceção.
+     */
+    public static function formatar($documento, $lancarExcecao = false)
+    {
+        $limpo = self::limpar($documento);
+
+        if (self::cpfValido($limpo)) {
+            return self::formatarCompletoCpf($limpo);
+        }
+
+        if (self::cnpjValido($limpo)) {
+            return self::formatarCompletoCnpj($limpo);
+        }
+
+        return self::falhar(self::identificarErro($limpo), $lancarExcecao);
+    }
+
+    /*
+     * Só CPF completo: 529.982.247-25.
+     */
+    public static function formatarCpf($cpf, $lancarExcecao = false)
+    {
+        $limpo = self::limpar($cpf);
+
+        if (!self::cpfValido($limpo)) {
+            return self::falhar(self::CPF_INVALIDO, $lancarExcecao);
+        }
+
+        return self::formatarCompletoCpf($limpo);
+    }
+
+    /*
+     * Só CNPJ completo (numérico ou alfanumérico): 11.222.333/0001-81.
+     */
+    public static function formatarCnpj($cnpj, $lancarExcecao = false)
+    {
+        $limpo = self::limpar($cnpj);
+
+        if (!self::cnpjValido($limpo)) {
+            return self::falhar(self::CNPJ_INVALIDO, $lancarExcecao);
+        }
+
+        return self::formatarCompletoCnpj($limpo);
     }
 
     /*
@@ -144,7 +230,7 @@ final class DocumentoMaskerHelper
 
     /*
      * Documento sem pontuação e em maiúsculas: '12.abc.345/01de-35' => '12ABC34501DE35'.
-     * Não valida.
+     * Não valida: para gravar no banco, prefira paraBanco().
      */
     public static function limpar($documento)
     {
@@ -255,6 +341,16 @@ final class DocumentoMaskerHelper
             substr($limpo, 2, 1),
             substr($limpo, -2)
         );
+    }
+
+    private static function formatarCompletoCpf($limpo)
+    {
+        return substr($limpo, 0, 3) . '.' . substr($limpo, 3, 3) . '.' . substr($limpo, 6, 3) . '-' . substr($limpo, 9, 2);
+    }
+
+    private static function formatarCompletoCnpj($limpo)
+    {
+        return substr($limpo, 0, 2) . '.' . substr($limpo, 2, 3) . '.' . substr($limpo, 5, 3) . '/' . substr($limpo, 8, 4) . '-' . substr($limpo, 12, 2);
     }
 
     /*
