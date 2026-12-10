@@ -41,8 +41,9 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  * Zeros à esquerda (desligado por padrão): documento que veio de coluna
  * numérica ou do Excel perde os zeros do começo. Com $completarZeros = true
  * (ou setCompletarZeros(true) para o processo todo), entrada só de dígitos
- * com 9 ou 10 posições recebe '0'/'00' até 11 (CPF) e com 12 ou 13 até 14
- * (CNPJ), e então é validada normalmente. Se não passar, continua inválida.
+ * recebe '0', '00' ou '000' à esquerda: 8-10 posições até 11 (CPF) e 11-13
+ * até 14 (CNPJ), e então é validada normalmente. Com 11 dígitos, vale o CPF
+ * se for válido; senão testa o CNPJ com '000'. Se não passar, é inválido.
  *   DocumentoMaskerHelper::paraBanco('4235678965', false, null, true); // '04235678965'
  *   DocumentoMaskerHelper::validar('4235678965', true);                // true
  *
@@ -98,17 +99,17 @@ final class DocumentoMaskerHelper
      */
     public static function mascarar($documento, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
-        $limpo = self::preparar($documento, $completarZeros);
+        list($cpf, $cnpj) = self::preparar($documento, $completarZeros);
 
-        if (self::cpfValido($limpo)) {
-            return self::formatarMascaraCpf($limpo);
+        if (self::cpfValido($cpf)) {
+            return self::formatarMascaraCpf($cpf);
         }
 
-        if (self::cnpjValido($limpo)) {
-            return self::formatarMascaraCnpj($limpo);
+        if (self::cnpjValido($cnpj)) {
+            return self::formatarMascaraCnpj($cnpj);
         }
 
-        return self::falhar(self::identificarErro($limpo), $lancarExcecao, $mensagens);
+        return self::falhar(self::identificarErro($cpf), $lancarExcecao, $mensagens);
     }
 
     /*
@@ -116,7 +117,7 @@ final class DocumentoMaskerHelper
      */
     public static function mascararCpf($cpf, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
-        $limpo = self::preparar($cpf, $completarZeros);
+        list($limpo) = self::preparar($cpf, $completarZeros);
 
         if (!self::cpfValido($limpo)) {
             return self::falhar(self::TIPO_CPF, $lancarExcecao, $mensagens);
@@ -130,7 +131,7 @@ final class DocumentoMaskerHelper
      */
     public static function mascararCnpj($cnpj, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
-        $limpo = self::preparar($cnpj, $completarZeros);
+        list(, $limpo) = self::preparar($cnpj, $completarZeros);
 
         if (!self::cnpjValido($limpo)) {
             return self::falhar(self::TIPO_CNPJ, $lancarExcecao, $mensagens);
@@ -144,9 +145,9 @@ final class DocumentoMaskerHelper
      */
     public static function validar($documento, $completarZeros = null)
     {
-        $limpo = self::preparar($documento, $completarZeros);
+        list($cpf, $cnpj) = self::preparar($documento, $completarZeros);
 
-        return self::cpfValido($limpo) || self::cnpjValido($limpo);
+        return self::cpfValido($cpf) || self::cnpjValido($cnpj);
     }
 
     /*
@@ -155,7 +156,9 @@ final class DocumentoMaskerHelper
      */
     public static function validarCPF($cpf, $completarZeros = null)
     {
-        return self::cpfValido(self::preparar($cpf, $completarZeros));
+        list($limpo) = self::preparar($cpf, $completarZeros);
+
+        return self::cpfValido($limpo);
     }
 
     /*
@@ -164,7 +167,9 @@ final class DocumentoMaskerHelper
      */
     public static function validarCNPJ($cnpj, $completarZeros = null)
     {
-        return self::cnpjValido(self::preparar($cnpj, $completarZeros));
+        list(, $limpo) = self::preparar($cnpj, $completarZeros);
+
+        return self::cnpjValido($limpo);
     }
 
     /*
@@ -176,14 +181,18 @@ final class DocumentoMaskerHelper
      */
     public static function paraBanco($documento, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
-        $limpo = self::preparar($documento, $completarZeros);
+        list($cpf, $cnpj) = self::preparar($documento, $completarZeros);
 
-        if (self::cpfValido($limpo) || self::cnpjValido($limpo)) {
-            return $limpo;
+        if (self::cpfValido($cpf)) {
+            return $cpf;
+        }
+
+        if (self::cnpjValido($cnpj)) {
+            return $cnpj;
         }
 
         if ($lancarExcecao) {
-            self::falhar(self::identificarErro($limpo), true, $mensagens);
+            self::falhar(self::identificarErro($cpf), true, $mensagens);
         }
 
         return null;
@@ -196,17 +205,17 @@ final class DocumentoMaskerHelper
      */
     public static function formatar($documento, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
-        $limpo = self::preparar($documento, $completarZeros);
+        list($cpf, $cnpj) = self::preparar($documento, $completarZeros);
 
-        if (self::cpfValido($limpo)) {
-            return self::formatarCompletoCpf($limpo);
+        if (self::cpfValido($cpf)) {
+            return self::formatarCompletoCpf($cpf);
         }
 
-        if (self::cnpjValido($limpo)) {
-            return self::formatarCompletoCnpj($limpo);
+        if (self::cnpjValido($cnpj)) {
+            return self::formatarCompletoCnpj($cnpj);
         }
 
-        return self::falhar(self::identificarErro($limpo), $lancarExcecao, $mensagens);
+        return self::falhar(self::identificarErro($cpf), $lancarExcecao, $mensagens);
     }
 
     /*
@@ -214,7 +223,7 @@ final class DocumentoMaskerHelper
      */
     public static function formatarCpf($cpf, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
-        $limpo = self::preparar($cpf, $completarZeros);
+        list($limpo) = self::preparar($cpf, $completarZeros);
 
         if (!self::cpfValido($limpo)) {
             return self::falhar(self::TIPO_CPF, $lancarExcecao, $mensagens);
@@ -228,7 +237,7 @@ final class DocumentoMaskerHelper
      */
     public static function formatarCnpj($cnpj, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
-        $limpo = self::preparar($cnpj, $completarZeros);
+        list(, $limpo) = self::preparar($cnpj, $completarZeros);
 
         if (!self::cnpjValido($limpo)) {
             return self::falhar(self::TIPO_CNPJ, $lancarExcecao, $mensagens);
@@ -242,13 +251,13 @@ final class DocumentoMaskerHelper
      */
     public static function tipo($documento, $completarZeros = null)
     {
-        $limpo = self::preparar($documento, $completarZeros);
+        list($cpf, $cnpj) = self::preparar($documento, $completarZeros);
 
-        if (self::cpfValido($limpo)) {
+        if (self::cpfValido($cpf)) {
             return self::TIPO_CPF;
         }
 
-        if (self::cnpjValido($limpo)) {
+        if (self::cnpjValido($cnpj)) {
             return self::TIPO_CNPJ;
         }
 
@@ -334,8 +343,11 @@ final class DocumentoMaskerHelper
     // ------------------------------------------------------------------
 
     /*
-     * limpar() e, se a opção estiver ligada, completa com zeros à esquerda
-     * entrada só de dígitos: 9-10 posições => 11 (CPF), 12-13 => 14 (CNPJ).
+     * Devolve array(candidato a CPF, candidato a CNPJ), já limpos. Sem a opção,
+     * os dois são o próprio limpar(). Com a opção, entrada só de dígitos
+     * recebe até 3 zeros à esquerda: 8-10 posições => CPF de 11 e
+     * 11-13 => CNPJ de 14. Com 11 dígitos o CPF é testado antes (quem chama
+     * valida CPF primeiro); o CNPJ com '000' só vale se o CPF não passar.
      */
     private static function preparar($documento, $completarZeros)
     {
@@ -348,20 +360,25 @@ final class DocumentoMaskerHelper
         }
 
         if (!$completarZeros || !ctype_digit($limpo)) {
-            return $limpo;
+            return array($limpo, $limpo);
         }
 
-        $tamanho = strlen($limpo);
+        return array(self::completarZeros($limpo, 11), self::completarZeros($limpo, 14));
+    }
 
-        if ($tamanho === 9 || $tamanho === 10) {
-            return str_pad($limpo, 11, '0', STR_PAD_LEFT);
+    /*
+     * Completa com '0', '00' ou '000' à esquerda até $tamanho; fora dessa
+     * faixa devolve como veio.
+     */
+    private static function completarZeros($digitos, $tamanho)
+    {
+        $faltam = $tamanho - strlen($digitos);
+
+        if ($faltam < 1 || $faltam > 3) {
+            return $digitos;
         }
 
-        if ($tamanho === 12 || $tamanho === 13) {
-            return str_pad($limpo, 14, '0', STR_PAD_LEFT);
-        }
-
-        return $limpo;
+        return str_repeat('0', $faltam) . $digitos;
     }
 
     private static function cpfValido($limpo)
