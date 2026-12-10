@@ -41,9 +41,10 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  * Zeros à esquerda (desligado por padrão): documento que veio de coluna
  * numérica ou do Excel perde os zeros do começo. Com $completarZeros = true
  * (ou setCompletarZeros(true) para o processo todo), entrada só de dígitos
- * que não tenha 11 nem 14 posições recebe zeros à esquerda: 8-10 posições
- * até 11 (CPF) e 12-13 até 14 (CNPJ), e então é validada normalmente.
- * Com 11 ou 14 dígitos nada é completado. Se não passar, é inválido.
+ * recebe zeros à esquerda: 8-10 posições até 11 (CPF) e 12-13 até 14
+ * (CNPJ), e então é validada normalmente. Com 14 nada é completado. Com 11
+ * vale o CPF; só se o CPF for inválido, testa como CNPJ com '000' na frente.
+ * Se nada passar, é inválido.
  *   DocumentoMaskerHelper::paraBanco('4235678965', false, null, true); // '04235678965'
  *   DocumentoMaskerHelper::validar('4235678965', true);                // true
  *
@@ -344,9 +345,10 @@ final class DocumentoMaskerHelper
 
     /*
      * Devolve array(candidato a CPF, candidato a CNPJ), já limpos. Sem a opção,
-     * os dois são o próprio limpar(). Com a opção, entrada só de dígitos
-     * que não tenha 11 nem 14 posições recebe zeros à esquerda: 8-10 => CPF
-     * de 11 (até '000') e 12-13 => CNPJ de 14 (até '00').
+     * os dois são o próprio limpar(). Com a opção, entrada só de dígitos:
+     * 8-10 => CPF de 11 (até '000'); 12-13 => CNPJ de 14 (até '00');
+     * 14 => como está; 11 => CPF como está e, só se o CPF for inválido,
+     * CNPJ com '000' na frente.
      */
     private static function preparar($documento, $completarZeros)
     {
@@ -360,9 +362,15 @@ final class DocumentoMaskerHelper
 
         $tamanho = strlen($limpo);
 
-        // Já tem o tamanho de CPF (11) ou de CNPJ (14): valida como está.
-        if (!$completarZeros || !ctype_digit($limpo) || $tamanho === 11 || $tamanho === 14) {
+        // Tamanho de CNPJ (14): valida como está.
+        if (!$completarZeros || !ctype_digit($limpo) || $tamanho === 14) {
             return array($limpo, $limpo);
+        }
+
+        // Tamanho de CPF (11): o CPF vale como está. Só se ele for inválido,
+        // reteste como CNPJ que perdeu '000'. Um CPF válido nunca vira CNPJ.
+        if ($tamanho === 11) {
+            return array($limpo, self::cpfValido($limpo) ? $limpo : '000' . $limpo);
         }
 
         return array(self::completarZeros($limpo, 11), self::completarZeros($limpo, 14));
