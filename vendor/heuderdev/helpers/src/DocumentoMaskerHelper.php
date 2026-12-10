@@ -41,9 +41,9 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  * Zeros à esquerda (desligado por padrão): documento que veio de coluna
  * numérica ou do Excel perde os zeros do começo. Com $completarZeros = true
  * (ou setCompletarZeros(true) para o processo todo), entrada só de dígitos
- * recebe '0', '00' ou '000' à esquerda: 8-10 posições até 11 (CPF) e 11-13
- * até 14 (CNPJ), e então é validada normalmente. Com 11 dígitos, vale o CPF
- * se for válido; senão testa o CNPJ com '000'. Se não passar, é inválido.
+ * que não tenha 11 nem 14 posições recebe zeros à esquerda: 8-10 posições
+ * até 11 (CPF) e 12-13 até 14 (CNPJ), e então é validada normalmente.
+ * Com 11 ou 14 dígitos nada é completado. Se não passar, é inválido.
  *   DocumentoMaskerHelper::paraBanco('4235678965', false, null, true); // '04235678965'
  *   DocumentoMaskerHelper::validar('4235678965', true);                // true
  *
@@ -345,9 +345,8 @@ final class DocumentoMaskerHelper
     /*
      * Devolve array(candidato a CPF, candidato a CNPJ), já limpos. Sem a opção,
      * os dois são o próprio limpar(). Com a opção, entrada só de dígitos
-     * recebe até 3 zeros à esquerda: 8-10 posições => CPF de 11 e
-     * 11-13 => CNPJ de 14. Com 11 dígitos o CPF é testado antes (quem chama
-     * valida CPF primeiro); o CNPJ com '000' só vale se o CPF não passar.
+     * que não tenha 11 nem 14 posições recebe zeros à esquerda: 8-10 => CPF
+     * de 11 (até '000') e 12-13 => CNPJ de 14 (até '00').
      */
     private static function preparar($documento, $completarZeros)
     {
@@ -359,7 +358,10 @@ final class DocumentoMaskerHelper
             throw new TypeError('DocumentoMaskerHelper: $completarZeros deve ser true, false ou null; recebido ' . gettype($completarZeros) . '.');
         }
 
-        if (!$completarZeros || !ctype_digit($limpo)) {
+        $tamanho = strlen($limpo);
+
+        // Já tem o tamanho de CPF (11) ou de CNPJ (14): valida como está.
+        if (!$completarZeros || !ctype_digit($limpo) || $tamanho === 11 || $tamanho === 14) {
             return array($limpo, $limpo);
         }
 
