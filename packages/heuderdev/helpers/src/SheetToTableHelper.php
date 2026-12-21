@@ -93,6 +93,13 @@ class SheetToTableRollback extends Exception
  * antes de gravar), 'dry_run' => true (só valida), 'on_progress' =>
  * callable, e as de validate() (ignore, only, optional, fixed, aliases...).
  *
+ * Acentos e emojis ('charset', padrão 'utf8mb4'): no MySQL, import() põe
+ * a sessão nesse charset enquanto grava e a devolve ao que era no final.
+ * Texto com emoji (4 bytes) em coluna que não é utf8mb4, ou numa conexão
+ * que não aceitou utf8mb4, vira erro da LINHA/CAMPO em vez de derrubar o
+ * lote no banco. 'charset' => false deixa a conexão como está. O arquivo
+ * CSV é convertido para UTF-8 sozinho; 'encoding' => 'ISO-8859-1' força.
+ *
  * Banco: DbConnectionHelper (Joomla 3 a 6 sem configurar nada; Laravel
  * e PHP puro com DbConnectionHelper::register() + 'connection' => 'nome').
  * Para gravar por outro meio (Eloquent, API) use process().
@@ -504,6 +511,20 @@ class SheetToTableHelper
      */
     public static function import($file, $table, array $options = [])
     {
+        // MySQL: a sessão passa para 'charset' (padrão utf8mb4) durante a
+        // importação e volta ao que era no final, com sucesso ou erro.
+        $orm = self::orm(self::validTable($table), $options);
+        $session = self::applyCharset($orm, $options);
+
+        try {
+            return self::importWithCharset($file, $table, $options, $session['charset']);
+        } finally {
+            self::restoreCharset($orm, $session);
+        }
+    }
+
+    private static function importWithCharset($file, $table, array $options, $connectionCharset)
+    {
         $start = microtime(true);
         $mode = self::modeOption($options);
         $onError = self::onErrorMode($options);
@@ -546,7 +567,7 @@ class SheetToTableHelper
         // 2) Simulação, ou validação completa antes de tocar no banco.
         if ($dryRun || !empty($options['validate_first'])) {
             $check = self::run($file, $table, $options, function () {
-            }, ['abort' => $onError === self::ON_ERROR_ROLLBACK]);
+            }, ['abort' => $onError === self::ON_ERROR_ROLLBACK, 'connection_charset' => $connectionCharset]);
 
             if ($dryRun) {
                 return $finish($check, $check['com_erro'] > 0
@@ -592,7 +613,7 @@ class SheetToTableHelper
             };
         }
 
-        $runInternal = ['abort' => $onError === self::ON_ERROR_ROLLBACK];
+        $runInternal = ['abort' => $onError === self::ON_ERROR_ROLLBACK, 'connection_charset' => $connectionCharset];
         $summary = null;
 
         try {
@@ -767,11 +788,15 @@ class SheetToTableHelper
      * $onBatch($itens, $numero) recebe [['line', 'data', 'errors'], ...]
      * e pode devolver erros do banco [['linha', 'campo', 'mensagem'], ...].
      * Internos: 'limit', 'keep_invalid', 'abort' (após o 1º erro, para de
-     * entregar lotes mas segue lendo para listar todos os erros).
+     * entregar lotes mas segue lendo para listar todos os erros),
+     * 'connection_charset' (charset da sessão MySQL em uso na gravação).
      */
     private static function run($file, $table, array $options, callable $onBatch, array $internal = [])
     {
-        $columns = self::tableColumns($table, $options);
+        $columns = self::markFourByteColumns(
+            self::tableColumns($table, $options),
+            isset($internal['connection_charset']) ? $internal['connection_charset'] : ''
+        );
         $plan = self::plan($columns, $options);
         $source = self::source($file, $options);
         $batchSize = isset($options['batch_size']) ? max(1, min(self::$maxBatchSize, (int) $options['batch_size'])) : self::$batchSize;
@@ -1410,6 +1435,10 @@ class SheetToTableHelper
 
                 if (!mb_check_encoding($text, 'UTF-8')) {
                     return [null, 'Texto com caracteres inválidos (codificação).'];
+                }
+
+                if (!empty($column['rejects_4byte']) && preg_match('/[\x{10000}-\x{10FFFF}]/u', $text)) {
+                    return [null, 'Texto com emoji ou caractere especial (4 bytes) que o banco não aceita: ' . $column['rejects_4byte'] . '.'];
                 }
 
                 if ($column['length'] > 0 && self::length($text) > $column['length']) {
@@ -2832,6 +2861,9 @@ class SheetToTableHelper
             || (isset($lower['is_identity']) && strtoupper((string) $lower['is_identity']) === 'YES');
         $generated = strpos($extra, 'virtual generated') !== false || strpos($extra, 'stored generated') !== false;
         $hasDefault = $default !== null || strpos($extra, 'default_generated') !== false;
+        // MySQL (SHOW FULL COLUMNS): utf8mb4_unicode_ci -> utf8mb4. PostgreSQL não informa.
+        $collation = strtolower((string) (isset($lower['collation']) ? $lower['collation'] : ''));
+        $charset = preg_match('/^([a-z0-9]+)_/', $collation, $matches) ? $matches[1] : '';
 
         return array_merge(self::parseType($type), [
             'name' => (string) $name,
@@ -2841,6 +2873,7 @@ class SheetToTableHelper
             'auto' => $auto,
             'generated' => $generated,
             'required_value' => !$nullable && !$hasDefault && !$auto && !$generated,
+            'charset' => $charset,
         ]);
     }
 
@@ -2862,6 +2895,7 @@ class SheetToTableHelper
                 'auto' => false,
                 'generated' => false,
                 'required_value' => false,
+                'charset' => '',
             ]);
         }
 
@@ -3236,6 +3270,164 @@ class SheetToTableHelper
             'connection' => isset($options['connection']) ? $options['connection'] : null,
             'timestamps' => false,
         ]);
+    }
+
+    /* =================================================================
+     * Charset da conexão (MySQL)
+     * ================================================================= */
+
+    /*
+     * Põe a sessão MySQL no charset pedido. Devolve ['charset' => em uso
+     * depois da troca ('' fora do MySQL ou se não deu para ler),
+     * 'restore' => sessão anterior, ou null se nada mudou].
+     */
+    private static function applyCharset($orm, array $options)
+    {
+        $state = ['charset' => '', 'restore' => null];
+        $wanted = array_key_exists('charset', $options) ? $options['charset'] : 'utf8mb4';
+
+        if ($wanted !== false && $wanted !== null && $wanted !== '' && !preg_match('/^\w+$/', (string) $wanted)) {
+            throw new SheetToTableException('Opção "charset" inválida. Use, por exemplo, \'utf8mb4\' ou false.');
+        }
+
+        $db = $orm->db();
+
+        if (DbConnectionHelper::serverType($db) !== DbConnectionHelper::MYSQL) {
+            return $state;
+        }
+
+        $current = self::sessionCharset($orm);
+
+        if ($current === null) {
+            return $state;
+        }
+
+        $state['charset'] = $current['connection'];
+        $wanted = strtolower((string) $wanted);
+
+        if ($wanted === '' || ($current['client'] === $wanted && $current['connection'] === $wanted)) {
+            return $state;
+        }
+
+        try {
+            self::setNames($orm, $wanted, '');
+        } catch (Throwable $error) {
+            // Servidor sem utf8mb4: segue no charset atual e os emojis viram erro de linha.
+            self::log('Não foi possível trocar o charset da conexão.', ['charset' => $wanted, 'erro' => $error->getMessage()]);
+
+            return $state;
+        }
+
+        $state['restore'] = $current;
+        $after = self::sessionCharset($orm);
+        $state['charset'] = $after !== null ? $after['connection'] : $wanted;
+
+        return $state;
+    }
+
+    private static function restoreCharset($orm, array $state)
+    {
+        if ($state['restore'] === null) {
+            return;
+        }
+
+        $previous = $state['restore'];
+
+        try {
+            self::setNames($orm, $previous['client'], $previous['collation']);
+        } catch (Throwable $error) {
+            try {
+                self::setNames($orm, $previous['client'], '');
+            } catch (Throwable $retry) {
+                self::log('Não foi possível restaurar o charset da conexão.', ['charset' => $previous['client'], 'erro' => $retry->getMessage()]);
+            }
+        }
+    }
+
+    private static function sessionCharset($orm)
+    {
+        try {
+            $row = $orm->rawFirst('SELECT @@character_set_client AS client, @@character_set_connection AS conn, @@collation_connection AS coll');
+        } catch (Throwable $error) {
+            return null;
+        }
+
+        $row = is_object($row) ? array_change_key_case(get_object_vars($row), CASE_LOWER) : [];
+        $read = function ($key) use ($row) {
+            $value = isset($row[$key]) ? strtolower((string) $row[$key]) : '';
+
+            return preg_match('/^\w+$/', $value) ? $value : '';
+        };
+
+        if ($read('client') === '' || $read('conn') === '') {
+            return null;
+        }
+
+        return ['client' => $read('client'), 'connection' => $read('conn'), 'collation' => $read('coll')];
+    }
+
+    /*
+     * SET NAMES pela conexão nativa: o mysqli só escapa no charset certo
+     * se souber da troca (set_charset).
+     */
+    private static function setNames($orm, $charset, $collation)
+    {
+        $sql = "SET NAMES '" . $charset . "'" . ($collation !== '' ? " COLLATE '" . $collation . "'" : '');
+        $db = $orm->db();
+
+        if (method_exists($db, 'connect')) {
+            $db->connect();
+        }
+
+        $connection = method_exists($db, 'getConnection') ? $db->getConnection() : null;
+
+        if ($connection instanceof mysqli) {
+            if (!$connection->set_charset($charset)) {
+                throw new RuntimeException($connection->error);
+            }
+
+            if ($collation !== '' && $connection->query($sql) === false) {
+                throw new RuntimeException($connection->error);
+            }
+
+            return;
+        }
+
+        if ($connection instanceof PDO) {
+            if ($connection->exec($sql) === false) {
+                $info = $connection->errorInfo();
+
+                throw new RuntimeException(isset($info[2]) ? (string) $info[2] : 'SET NAMES falhou.');
+            }
+
+            return;
+        }
+
+        $orm->rawExecute($sql);
+    }
+
+    /*
+     * Marca as colunas de texto que recusariam emoji (4 bytes): a coluna
+     * não é utf8mb4, ou a sessão de gravação não é utf8mb4.
+     */
+    private static function markFourByteColumns(array $columns, $connectionCharset)
+    {
+        $connectionCharset = (string) $connectionCharset;
+
+        foreach ($columns as $name => $column) {
+            $charset = isset($column['charset']) ? (string) $column['charset'] : '';
+            $reason = '';
+
+            if ($charset !== '' && $charset !== 'utf8mb4') {
+                $reason = 'a coluna está em ' . $charset . ' (precisa ser utf8mb4)';
+            } elseif ($connectionCharset !== '' && $connectionCharset !== 'utf8mb4' && ($charset !== '' || $column['base'] === 'text')) {
+                $reason = 'a conexão está em ' . $connectionCharset . ' (precisa ser utf8mb4)';
+            }
+
+            $columns[$name]['rejects_4byte'] = $reason;
+        }
+
+        return $columns;
     }
 
     private static function isPostgres($db)
