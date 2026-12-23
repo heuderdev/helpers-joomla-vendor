@@ -53,7 +53,8 @@ class IncludeHelper
         'SheetToTableHelper'  => array('OrmTables', 'DbConnectionHelper', 'DbTransactionHelper', 'ValidationHelper', 'LogHelper'),
         'ArrayHelper'         => array(),
         'BackupDatabaseHelper' => array('PlatformHelper', 'DbConnectionHelper'),
-        'DocumentoMaskerHelper' => array()
+        'DocumentoMaskerHelper' => array(),
+        'TabsHelper'          => array()
     );
 
     /**

@@ -44,6 +44,7 @@ return array(
     'SheetToTableException' => $vendorDir . '/heuderdev/helpers/src/SheetToTableHelper.php',
     'SheetToTableHelper' => $vendorDir . '/heuderdev/helpers/src/SheetToTableHelper.php',
     'SheetToTableRollback' => $vendorDir . '/heuderdev/helpers/src/SheetToTableHelper.php',
+    'TabsHelper' => $vendorDir . '/heuderdev/helpers/src/TabsHelper.php',
     'UploadMaster' => $vendorDir . '/heuderdev/helpers/src/UploadMaster.php',
     'UploadMasterException' => $vendorDir . '/heuderdev/helpers/src/UploadMaster.php',
     'UserHelper' => $vendorDir . '/heuderdev/helpers/src/UserHelper.php',

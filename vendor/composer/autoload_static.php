@@ -115,6 +115,7 @@ class ComposerStaticInit964c0b4692e364c3b33365854c266d10
         'SheetToTableException' => __DIR__ . '/..' . '/heuderdev/helpers/src/SheetToTableHelper.php',
         'SheetToTableHelper' => __DIR__ . '/..' . '/heuderdev/helpers/src/SheetToTableHelper.php',
         'SheetToTableRollback' => __DIR__ . '/..' . '/heuderdev/helpers/src/SheetToTableHelper.php',
+        'TabsHelper' => __DIR__ . '/..' . '/heuderdev/helpers/src/TabsHelper.php',
         'UploadMaster' => __DIR__ . '/..' . '/heuderdev/helpers/src/UploadMaster.php',
         'UploadMasterException' => __DIR__ . '/..' . '/heuderdev/helpers/src/UploadMaster.php',
         'UserHelper' => __DIR__ . '/..' . '/heuderdev/helpers/src/UserHelper.php',

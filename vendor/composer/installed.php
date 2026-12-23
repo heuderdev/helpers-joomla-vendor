@@ -3,7 +3,7 @@
         'name' => 'heuderdev/aplicacao',
         'pretty_version' => 'dev-main',
         'version' => 'dev-main',
-        'reference' => 'ffd6827e267b4571d69f8a838f513e2c7cb8d78a',
+        'reference' => '9bdaf1398e68ec8a8a03eaac159aba6e759e2051',
         'type' => 'project',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -22,7 +22,7 @@
         'heuderdev/aplicacao' => array(
             'pretty_version' => 'dev-main',
             'version' => 'dev-main',
-            'reference' => 'ffd6827e267b4571d69f8a838f513e2c7cb8d78a',
+            'reference' => '9bdaf1398e68ec8a8a03eaac159aba6e759e2051',
             'type' => 'project',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
