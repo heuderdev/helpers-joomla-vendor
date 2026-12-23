@@ -19,10 +19,30 @@ defined('_JEXEC') or die;
  * guarde a chave antiga em setPreviousKeys() ao trocar).
  */
 
+/**
+ * Criptografia para segredos guardados no banco (tokens de API,
+ * credenciais de integração, dados sensíveis), assinatura HMAC de
+ * webhooks e tokens aleatórios seguros.
+ *
+ *   $cifrado = CryptoHelper::encrypt($tokenDoErp, 'erp_token');   // grava no banco
+ *   $token   = CryptoHelper::decrypt($cifrado, 'erp_token');      // null se adulterado ou chave errada
+ *
+ * Algoritmo: XChaCha20-Poly1305 (sodium, PHP 7.2+) ou, sem sodium,
+ * AES-256-CBC + HMAC-SHA256 (encrypt-then-MAC). Os dois autenticam: um
+ * byte alterado faz o decrypt falhar em vez de devolver lixo.
+ *
+ * Chave: a definida em setKey() ou, por padrão, derivada do "secret"
+ * do configuration.php (trocar o secret impede ler o que foi cifrado;
+ * guarde a chave antiga em setPreviousKeys() ao trocar).
+ *
+ * @see docs/crypto-helper.html
+ */
 class CryptoHelper
 {
+    /** @var string Prefixo dos valores cifrados com sodium (XChaCha20-Poly1305). */
     const PREFIX_SODIUM = 'h1:';
 
+    /** @var string Prefixo dos valores cifrados com openssl (AES-256-CBC + HMAC). */
     const PREFIX_OPENSSL = 'h2:';
 
     private static $key = null;
@@ -36,18 +56,26 @@ class CryptoHelper
     // Chaves
     // ------------------------------------------------------------------
 
-    /*
+    /**
      * Chave mestra própria (recomendado): 32 bytes em base64, gerada com
      * CryptoHelper::generateKey() e guardada fora da pasta pública ou em
      * variável de ambiente.
+     *
+     * @param string $base64Key Chave em base64 (ou base64url) com pelo menos 32 bytes.
+     * @return void
+     * @throws InvalidArgumentException Se a chave for inválida.
      */
     public static function setKey($base64Key)
     {
         self::$key = self::decodeKey($base64Key);
     }
 
-    /*
+    /**
      * Chaves anteriores, tentadas no decrypt depois da atual (rotação).
+     *
+     * @param string[] $base64Keys Chaves antigas em base64 (cada uma com pelo menos 32 bytes).
+     * @return void
+     * @throws InvalidArgumentException Se alguma chave for inválida.
      */
     public static function setPreviousKeys(array $base64Keys)
     {
@@ -58,6 +86,11 @@ class CryptoHelper
         }
     }
 
+    /**
+     * Gera uma chave mestra nova para setKey().
+     *
+     * @return string 32 bytes aleatórios em base64.
+     */
     public static function generateKey()
     {
         return base64_encode(random_bytes(32));
@@ -67,11 +100,18 @@ class CryptoHelper
     // Criptografia
     // ------------------------------------------------------------------
 
-    /*
+    /**
      * Cifra um texto. $context liga o valor ao lugar onde ele fica (ex.:
      * 'erp_token', 'clientes.cpf'): um valor copiado para outra coluna
      * não decifra lá. Devolve texto ASCII seguro para VARCHAR/TEXT
      * (cerca de 1,4x o tamanho original + 60 caracteres).
+     *
+     * @param string $plaintext Texto em claro (convertido para string).
+     * @param string $context Contexto que liga o valor ao seu lugar; o mesmo deve ser usado no decrypt.
+     * @return string Valor cifrado, com prefixo 'h1:' (sodium) ou 'h2:' (openssl).
+     * @throws RuntimeException Se não houver sodium nem openssl, se a cifra falhar ou se faltar chave (setKey() / secret do Joomla).
+     *
+     * @example $cifrado = CryptoHelper::encrypt($token, 'erp_token');
      */
     public static function encrypt($plaintext, $context = '')
     {
@@ -102,9 +142,16 @@ class CryptoHelper
         return self::PREFIX_OPENSSL . self::base64UrlEncode($iv . $cipher . $mac);
     }
 
-    /*
+    /**
      * Decifra. Devolve null se o valor foi adulterado, é de outro
      * contexto, foi cifrado com outra chave ou não é um valor cifrado.
+     *
+     * @param string|null $encrypted Valor produzido por encrypt().
+     * @param string $context Mesmo contexto usado no encrypt().
+     * @return string|null Texto em claro, ou null se não for possível decifrar.
+     * @throws RuntimeException Se o valor é sodium e o PHP não tem a extensão, ou se faltar chave.
+     *
+     * @example $token = CryptoHelper::decrypt($row->token, 'erp_token');
      */
     public static function decrypt($encrypted, $context = '')
     {
@@ -125,9 +172,12 @@ class CryptoHelper
         return null;
     }
 
-    /*
+    /**
      * true se o texto tem o formato de um valor cifrado por este helper
      * (útil para migrar colunas que ainda têm valores em claro).
+     *
+     * @param mixed $value Valor a testar (convertido para string).
+     * @return bool Só confere o prefixo; não garante que decifra.
      */
     public static function isEncrypted($value)
     {
@@ -136,8 +186,13 @@ class CryptoHelper
         return strpos($value, self::PREFIX_SODIUM) === 0 || strpos($value, self::PREFIX_OPENSSL) === 0;
     }
 
-    /*
+    /**
      * Cifra de novo com a chave atual (rotação de chave). null se não decifrar.
+     *
+     * @param string $encrypted Valor cifrado (com a chave atual ou uma de setPreviousKeys()).
+     * @param string $context Contexto original do valor.
+     * @return string|null Novo valor cifrado, ou null se não decifrar.
+     * @throws RuntimeException Se faltar chave ou o PHP não tiver sodium/openssl.
      */
     public static function reencrypt($encrypted, $context = '')
     {
@@ -150,9 +205,15 @@ class CryptoHelper
     // HMAC e webhooks
     // ------------------------------------------------------------------
 
-    /*
+    /**
      * Assinatura HMAC (hex). Sem $secret, usa uma subchave da chave mestra
      * (para assinar links e dados do próprio sistema).
+     *
+     * @param mixed $data Dados a assinar (convertidos para string).
+     * @param string|null $secret Segredo; null usa subchave da chave mestra.
+     * @param string $algo Algoritmo do hash_hmac (padrão 'sha256').
+     * @return string Assinatura em hexadecimal.
+     * @throws RuntimeException Se $secret for null e faltar chave mestra.
      */
     public static function hmac($data, $secret = null, $algo = 'sha256')
     {
@@ -161,11 +222,19 @@ class CryptoHelper
         return hash_hmac($algo, (string) $data, $secret);
     }
 
-    /*
+    /**
      * Confere a assinatura de um webhook em tempo constante.
      * Opções: 'algo' (sha256), 'encoding' ('hex' ou 'base64'), 'prefix'
      * (ex.: 'sha256=' do GitHub). Use o corpo CRU da requisição
      * (file_get_contents('php://input')), nunca o JSON decodificado.
+     *
+     * @param string $payload Corpo cru da requisição.
+     * @param string $signature Assinatura recebida (no cabeçalho do webhook).
+     * @param string $secret Segredo compartilhado com o remetente.
+     * @param array{algo?: string, encoding?: string, prefix?: string} $options Opções: algo ('sha256'), encoding ('hex'|'base64'), prefix (ex.: 'sha256=').
+     * @return bool false se a assinatura ou o segredo forem vazios, ou se não conferir.
+     *
+     * @example CryptoHelper::verifySignature($corpo, $_SERVER['HTTP_X_HUB_SIGNATURE_256'], $segredo, array('prefix' => 'sha256='));
      */
     public static function verifySignature($payload, $signature, $secret, array $options = array())
     {
@@ -196,9 +265,14 @@ class CryptoHelper
         return hash_equals($expected, $signature);
     }
 
-    /*
+    /**
      * Assina dados com prazo (links de "confirmar e-mail", "baixar
      * arquivo"): devolve um texto que verifySigned() confere.
+     *
+     * @param array<mixed> $data Dados a embutir no token.
+     * @param int $seconds Validade em segundos (padrão 3600).
+     * @return string Token no formato 'payload.assinatura' (base64url).
+     * @throws RuntimeException Se faltar chave mestra.
      */
     public static function sign(array $data, $seconds = 3600)
     {
@@ -207,8 +281,12 @@ class CryptoHelper
         return $payload . '.' . self::base64UrlEncode(hash_hmac('sha256', $payload, self::subKey(self::masterKey(), 'sign'), true));
     }
 
-    /*
+    /**
      * Dados assinados por sign(), ou null se adulterado ou vencido.
+     *
+     * @param string $token Token produzido por sign().
+     * @return array<mixed>|null Os dados originais, ou null se inválido/vencido.
+     * @throws RuntimeException Se faltar chave mestra.
      */
     public static function verifySigned($token)
     {
@@ -239,17 +317,23 @@ class CryptoHelper
     // Tokens e comparação
     // ------------------------------------------------------------------
 
-    /*
+    /**
      * Token aleatório seguro para URL (base64url, sem = + /).
      * 32 bytes = 43 caracteres.
+     *
+     * @param int $bytes Bytes aleatórios (mínimo 16; padrão 32).
+     * @return string
      */
     public static function token($bytes = 32)
     {
         return self::base64UrlEncode(random_bytes(max(16, (int) $bytes)));
     }
 
-    /*
+    /**
      * Código numérico (verificação por SMS/e-mail), sem viés: '048213'.
+     *
+     * @param int $digits Quantidade de dígitos (entre 4 e 12; padrão 6).
+     * @return string Dígitos, com zeros à esquerda preservados.
      */
     public static function numericCode($digits = 6)
     {
@@ -263,25 +347,37 @@ class CryptoHelper
         return $code;
     }
 
-    /*
+    /**
      * Hash para guardar um token no banco (link de redefinição de senha,
      * chave de API): quem lê o banco não consegue usar o token.
+     *
+     * @param string $token Token em claro.
+     * @return string HMAC-SHA256 em hexadecimal (64 caracteres).
+     * @throws RuntimeException Se faltar chave mestra.
      */
     public static function hashToken($token)
     {
         return hash_hmac('sha256', (string) $token, self::subKey(self::masterKey(), 'token'));
     }
 
-    /*
+    /**
      * Comparação em tempo constante.
+     *
+     * @param mixed $known Valor conhecido (convertido para string).
+     * @param mixed $given Valor informado (convertido para string).
+     * @return bool
      */
     public static function equals($known, $given)
     {
         return hash_equals((string) $known, (string) $given);
     }
 
-    /*
-     * 'joao@exemplo.com' -> 'j***@exemplo.com'; '12345678909' -> '*******8909'.
+    /**
+     * Mascara um valor sensível: 'joao@exemplo.com' -> 'j***@exemplo.com'; '12345678909' -> '*******8909'.
+     *
+     * @param mixed $value Valor a mascarar (convertido para string).
+     * @param int $visible Caracteres finais que ficam visíveis (ignorado em e-mails).
+     * @return string
      */
     public static function mask($value, $visible = 4)
     {

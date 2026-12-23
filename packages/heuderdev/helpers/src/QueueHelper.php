@@ -2,7 +2,10 @@
 
 defined('_JEXEC') or die;
 
-/*
+if (!class_exists('DateHelper')) {
+    require_once __DIR__ . '/DateHelper.php';
+}
+/**
  * Fila de jobs em banco de dados (MySQL ou PostgreSQL).
  *
  * Quem enfileira (controller, model, plugin):
@@ -18,13 +21,13 @@ defined('_JEXEC') or die;
  *
  * Ciclo de vida de um job:
  *
- *     pending ──next()──> processing ──complete()──> completed
- *        ^                    │
- *        │                    ├──release()──> pending  (pausa: volta à fila sem gastar tentativa)
- *        │                    ├──fail()─────> retry    (volta à fila depois de uma espera)
- *        │                    │          └──> failed   (sem tentativas restantes)
- *        │                    └──lock expirado (worker morreu)──> retry ou failed
- *        └──retry()── failed / cancelled          cancel() ──> cancelled
+ *     pending --next()--> processing --complete()--> completed
+ *        ^                    |
+ *        |                    +--release()--> pending  (pausa: volta à fila sem gastar tentativa)
+ *        |                    +--fail()-----> retry    (volta à fila depois de uma espera)
+ *        |                    |          +--> failed   (sem tentativas restantes)
+ *        |                    +--lock expirado (worker morreu)--> retry ou failed
+ *        +--retry()-- failed / cancelled          cancel() --> cancelled
  *
  * A reserva (next) é atômica sem precisar de transação: o UPDATE só vale
  * se o job ainda estiver livre. Dois workers nunca recebem o mesmo job.
@@ -36,23 +39,35 @@ defined('_JEXEC') or die;
  *
  * Métodos de ação devolvem true/false (ou null) e nunca lançam exceção:
  * o motivo da última falha fica em QueueHelper::lastError().
+ * Os set...() de configuração e createTable() lançam exceção com valor inválido.
+ *
+ * O "objeto do job" (devolvido por find(), next() e list()) é um stdClass com as colunas
+ * da tabela: id, uuid, queue, tipo, payload (array), status, prioridade, progresso, total,
+ * percentual, tentativas, max_tentativas, timeout_seconds, retry_after_seconds, disponivel_em,
+ * iniciado_em, finalizado_em, lock_token, lock_em, last_heartbeat_at, started_by, usuario_id,
+ * resultado (array), erro, criado_em, atualizado_em.
+ *
+ * @see docs/queue-helper.html
+ * @see docs/guia-fila.html
  */
-
-if (!class_exists('DateHelper')) {
-    require_once __DIR__ . '/DateHelper.php';
-}
 class QueueHelper
 {
+    /** @var string Na fila, aguardando um worker. */
     const STATUS_PENDING = 'pending';
 
+    /** @var string Reservado por um worker (lock_token preenchido). */
     const STATUS_PROCESSING = 'processing';
 
+    /** @var string Falhou, mas volta à fila depois de uma espera. */
     const STATUS_RETRY = 'retry';
 
+    /** @var string Concluído com sucesso. */
     const STATUS_COMPLETED = 'completed';
 
+    /** @var string Falhou de vez (sem tentativas restantes ou fail permanente). */
     const STATUS_FAILED = 'failed';
 
+    /** @var string Cancelado por cancel(). */
     const STATUS_CANCELLED = 'cancelled';
 
     private static $table = '#__queue_jobs';
@@ -95,6 +110,13 @@ class QueueHelper
      * Configuração
      * ------------------------------------------------------------------ */
 
+    /**
+     * Define a tabela da fila (padrão '#__queue_jobs'). Útil para filas separadas por componente.
+     *
+     * @param string $table Nome da tabela, com #__ opcional (só letras, números, "_" e "#").
+     * @return void
+     * @throws InvalidArgumentException Se o nome for vazio ou tiver caracteres inválidos.
+     */
     public static function setTable($table)
     {
         $table = trim((string) $table);
@@ -106,15 +128,25 @@ class QueueHelper
         self::$table = $table;
     }
 
+    /**
+     * Nome da tabela da fila em uso.
+     *
+     * @return string
+     */
     public static function getTable()
     {
         return self::$table;
     }
 
-    /*
-     * Usa outro banco para a fila. Aceita um driver já criado ou o nome de
-     * uma conexão registrada no DbConnectionHelper. null volta para o
-     * banco do Joomla.
+    /**
+     * Usa outro banco para a fila.
+     *
+     * Aceita um driver já criado ou o nome de uma conexão registrada no DbConnectionHelper.
+     * null (ou '' / 'default') volta para o banco do Joomla.
+     *
+     * @param object|string|null $driverOuNome Driver de banco, nome de conexão do DbConnectionHelper ou null.
+     * @return void
+     * @throws RuntimeException Se passar um nome e o DbConnectionHelper não estiver carregado.
      */
     public static function setConnection($driverOuNome)
     {
@@ -131,14 +163,25 @@ class QueueHelper
         self::$connection = $driverOuNome;
     }
 
-    /*
+    /**
      * O driver de banco usado pela fila.
+     *
+     * @return \Joomla\Database\DatabaseInterface
      */
     public static function getDatabase()
     {
         return self::db();
     }
 
+    /**
+     * Define a fila usada quando nem o push() nem o JobRegistry indicam uma.
+     *
+     * Texto vazio volta para 'default'.
+     *
+     * @param string $queue Nome da fila (letras, números, "_", "." e "-"; até 100 caracteres).
+     * @return void
+     * @throws InvalidArgumentException Se o nome for inválido.
+     */
     public static function setDefaultQueue($queue)
     {
         $queue = trim((string) $queue);
@@ -148,11 +191,25 @@ class QueueHelper
             : self::normalizeName($queue, 'queue', 100);
     }
 
+    /**
+     * Fila padrão em uso.
+     *
+     * @return string
+     */
     public static function getDefaultQueue()
     {
         return self::$defaultQueue;
     }
 
+    /**
+     * Define a categoria (e o nome do arquivo) do log da fila. Padrão 'queue_helper'.
+     *
+     * Caracteres fora de letras, números, "_", "." e "-" viram "_".
+     *
+     * @param string $category Categoria do log.
+     * @return void
+     * @throws InvalidArgumentException Se for vazia.
+     */
     public static function setLogCategory($category)
     {
         $category = trim((string) $category);
@@ -164,10 +221,16 @@ class QueueHelper
         self::$logCategory = preg_replace('/[^a-zA-Z0-9_.-]/', '_', $category);
     }
 
-    /*
-     * Grava os logs da fila em <diretório>/<categoria>.php. Caminho relativo
-     * é resolvido a partir de JPATH_SITE. Sem esta chamada, as mensagens
-     * vão para os loggers que o Joomla já tiver configurados.
+    /**
+     * Grava os logs da fila em <diretório>/<categoria>.php.
+     *
+     * Caminho relativo é resolvido a partir de JPATH_SITE e não pode sair dele; a pasta é criada
+     * se não existir. Sem esta chamada, as mensagens vão para os loggers que o Joomla já tiver configurados.
+     *
+     * @param string $directory Pasta dos logs (relativa a JPATH_SITE ou absoluta dentro dele).
+     * @return string Caminho real da pasta usada.
+     * @throws InvalidArgumentException Se for vazio.
+     * @throws RuntimeException Se estiver fora de JPATH_SITE ou não puder ser criada.
      */
     public static function setLogDirectory($directory)
     {
@@ -176,11 +239,25 @@ class QueueHelper
         return self::$logDirectory;
     }
 
+    /**
+     * Define o padrão de tentativas por job (usado quando o push() não informa max_tentativas).
+     *
+     * @param int $attempts De 1 a 100.
+     * @return void
+     * @throws InvalidArgumentException Se estiver fora de 1 a 100.
+     */
     public static function setDefaultMaxAttempts($attempts)
     {
         self::$defaultMaxAttempts = self::validarMaxTentativas($attempts);
     }
 
+    /**
+     * Define o tempo máximo padrão de uma execução, em segundos (padrão 240).
+     *
+     * @param int $seconds Maior que zero.
+     * @return void
+     * @throws InvalidArgumentException Se for menor ou igual a zero.
+     */
     public static function setDefaultTimeoutSeconds($seconds)
     {
         $seconds = (int) $seconds;
@@ -192,6 +269,13 @@ class QueueHelper
         self::$defaultTimeoutSeconds = $seconds;
     }
 
+    /**
+     * Define por quanto tempo sem sinal de vida um job é considerado abandonado (padrão 300 s).
+     *
+     * @param int $seconds Maior que zero.
+     * @return void
+     * @throws InvalidArgumentException Se for menor ou igual a zero.
+     */
     public static function setDefaultRetryAfterSeconds($seconds)
     {
         $seconds = (int) $seconds;
@@ -203,6 +287,13 @@ class QueueHelper
         self::$defaultRetryAfterSeconds = $seconds;
     }
 
+    /**
+     * Define a espera base entre tentativas de um job que falhou (padrão 30 s; dobra a cada falha).
+     *
+     * @param int $seconds Zero ou mais.
+     * @return void
+     * @throws InvalidArgumentException Se for negativo.
+     */
     public static function setDefaultRetryDelaySeconds($seconds)
     {
         $seconds = (int) $seconds;
@@ -214,6 +305,13 @@ class QueueHelper
         self::$defaultRetryDelaySeconds = $seconds;
     }
 
+    /**
+     * Define o teto da espera entre tentativas (padrão 3600 s).
+     *
+     * @param int $seconds Zero ou mais.
+     * @return void
+     * @throws InvalidArgumentException Se for negativo.
+     */
     public static function setMaxRetryDelaySeconds($seconds)
     {
         $seconds = (int) $seconds;
@@ -225,9 +323,10 @@ class QueueHelper
         self::$maxRetryDelaySeconds = $seconds;
     }
 
-    /*
-     * Motivo da última falha de um método de ação (push, next, complete…),
-     * ou null se a última chamada deu certo.
+    /**
+     * Motivo da última falha de um método de ação (push, next, complete...), ou null se a última chamada deu certo.
+     *
+     * @return string|null
      */
     public static function lastError()
     {
@@ -238,19 +337,28 @@ class QueueHelper
      * Produtor
      * ------------------------------------------------------------------ */
 
-    /*
-     * Opções:
-     *   queue                fila; sem ela, usa a fila do JobRegistry para o tipo ou a fila padrão
-     *   prioridade           maior sai primeiro (padrão 0)
-     *   max_tentativas       execuções com erro antes de falhar de vez (1 a 100)
-     *   timeout_seconds      tempo máximo de uma execução (o worker aplica)
-     *   retry_after_seconds  sem heartbeat por este tempo, o job é considerado abandonado
-     *   delay_seconds        só fica disponível daqui a N segundos
-     *   disponivel_em        ou numa data (UTC): 'Y-m-d H:i:s', DateTime ou timestamp
-     *   usuario_id           dono do job (para status/cancel/retry com checagem)
-     *   total, progresso     valores iniciais da barra de progresso
-     *   unico                true: não enfileira se já houver job ativo do mesmo tipo e fila
-     *                        com o mesmo payload; ['chave', ...]: compara só essas chaves
+    /**
+     * Enfileira um job novo.
+     *
+     * Opções: 'queue' (fila; sem ela usa a do JobRegistry para o tipo, ou a padrão),
+     * 'prioridade' (maior sai primeiro, padrão 0), 'max_tentativas' (1 a 100),
+     * 'timeout_seconds' (tempo máximo de uma execução; o worker aplica),
+     * 'retry_after_seconds' (sem heartbeat por este tempo, o job é considerado abandonado),
+     * 'delay_seconds' (só fica disponível daqui a N segundos), 'disponivel_em' (ou numa data UTC),
+     * 'usuario_id' (dono, para status/cancel/retry com checagem), 'total' e 'progresso' (valores iniciais),
+     * 'unico' (true: não enfileira se já houver job ativo do mesmo tipo e fila com o mesmo payload;
+     * lista de chaves: compara só essas chaves do payload).
+     *
+     * Nunca lança exceção: em erro devolve success false, com o motivo em 'erro'.
+     * Se já existia um job igual (opção unico), 'data.duplicado' vem true e 'data' traz o job existente.
+     *
+     * @param string $tipo Tipo do job, como registrado no JobRegistry (letras, números, "_", "." e "-").
+     * @param array<string, mixed> $payload Dados do job, guardados em JSON (até 10 MB).
+     * @param array{queue?: string, prioridade?: int, max_tentativas?: int, timeout_seconds?: int, retry_after_seconds?: int, delay_seconds?: int, disponivel_em?: string|\DateTimeInterface|int, usuario_id?: int, total?: int|float, progresso?: int|float, unico?: bool|string[]} $options Opções acima.
+     * @return array{success: bool, status: string, mensagem: string, data: array{id?: int, uuid?: string, queue?: string, tipo?: string, status?: string, duplicado?: bool}, erro?: string}
+     *    Em sucesso, 'data' traz id, uuid, queue, tipo, status e duplicado.
+     *
+     * @example $r = QueueHelper::push('importar_csv', ['importacao_id' => 10], ['usuario_id' => $userId]); $uuid = $r['data']['uuid'];
      */
     public static function push($tipo, array $payload = [], array $options = [])
     {
@@ -378,15 +486,17 @@ class QueueHelper
      * Consumidor (worker)
      * ------------------------------------------------------------------ */
 
-    /*
-     * Reserva o próximo job disponível e o devolve já em processamento,
-     * com lock_token preenchido. Devolve null se não houver job.
+    /**
+     * Reserva o próximo job disponível e o devolve já em processamento, com lock_token preenchido.
      *
-     * $allowedTypes vazio aceita qualquer tipo. $queue null (ou 'all')
-     * aceita qualquer fila. Opção: started_by (identificação do worker).
+     * Devolve null se não houver job (ou em erro: veja lastError()).
+     * Ordem: maior prioridade primeiro; dentro da mesma prioridade, o mais antigo.
+     * Opção 'started_by': identificação do worker (padrão host:pid).
      *
-     * Ordem: maior prioridade primeiro; dentro da mesma prioridade, o mais
-     * antigo.
+     * @param string[] $allowedTypes Tipos aceitos; vazio aceita qualquer tipo.
+     * @param string|null $queue Fila; null (ou 'all') aceita qualquer fila.
+     * @param array{started_by?: string} $options
+     * @return stdClass|null Objeto do job (veja a descrição da classe) ou null.
      */
     public static function next(array $allowedTypes = [], $queue = null, array $options = [])
     {
@@ -511,10 +621,15 @@ class QueueHelper
         return null;
     }
 
-    /*
-     * Avisa que o worker continua vivo e renova o lock. Devolve false se o
-     * job não pertence mais a este worker (foi cancelado, ou o lock expirou
+    /**
+     * Avisa que o worker continua vivo e renova o lock.
+     *
+     * Devolve false se o job não pertence mais a este worker (foi cancelado, ou o lock expirou
      * e outro worker o assumiu): nesse caso, pare o processamento.
+     *
+     * @param int|string $id Id do job.
+     * @param string $lockToken lock_token recebido em next().
+     * @return bool
      */
     public static function heartbeat($id, $lockToken)
     {
@@ -539,9 +654,17 @@ class QueueHelper
         }
     }
 
-    /*
-     * Atualiza o progresso (e renova o lock, como o heartbeat). Sem $total,
-     * mantém o total atual. Devolve false nos mesmos casos do heartbeat.
+    /**
+     * Atualiza o progresso e renova o lock (como o heartbeat).
+     *
+     * Sem $total, mantém o total atual. O progresso nunca passa do total (quando total > 0).
+     * Devolve false nos mesmos casos do heartbeat().
+     *
+     * @param int|string $id Id do job.
+     * @param string $lockToken lock_token recebido em next().
+     * @param int|float $progresso Quanto já foi feito (em qualquer unidade).
+     * @param int|float|null $total Total esperado; null mantém o atual.
+     * @return bool
      */
     public static function progress($id, $lockToken, $progresso, $total = null)
     {
@@ -582,9 +705,15 @@ class QueueHelper
         }
     }
 
-    /*
-     * Conclui o job com sucesso. $result fica disponível em status() e
-     * find() (coluna resultado).
+    /**
+     * Conclui o job com sucesso.
+     *
+     * $result fica disponível em status() e find() (coluna resultado).
+     *
+     * @param int|string $id Id do job.
+     * @param string $lockToken lock_token recebido em next().
+     * @param array<string, mixed> $result Resultado do job, guardado em JSON (até 10 MB).
+     * @return bool false se o lock foi perdido ou houve erro (veja lastError()).
      */
     public static function complete($id, $lockToken, array $result = [])
     {
@@ -633,15 +762,18 @@ class QueueHelper
         }
     }
 
-    /*
+    /**
      * Devolve o job à fila para continuar depois (processamento em fatias).
-     * Por padrão a pausa NÃO conta como tentativa: um job pode ser liberado
-     * quantas vezes precisar. O progresso é mantido.
      *
-     * Opções:
-     *   delay_seconds  só volta a ficar disponível daqui a N segundos (padrão 0)
-     *   status         'pending' (padrão) ou 'retry'
-     *   count_attempt  true: a execução conta como tentativa (ex.: serviço externo fora do ar)
+     * Por padrão a pausa NÃO conta como tentativa: um job pode ser liberado quantas vezes precisar.
+     * O progresso é mantido.
+     * Opções: 'delay_seconds' (só volta daqui a N segundos, padrão 0), 'status' ('pending' padrão ou 'retry'),
+     * 'count_attempt' (true: a execução conta como tentativa, ex.: serviço externo fora do ar).
+     *
+     * @param int|string $id Id do job.
+     * @param string $lockToken lock_token recebido em next().
+     * @param array{delay_seconds?: int, status?: string, count_attempt?: bool} $options
+     * @return bool false se o lock foi perdido, o status for inválido ou houve erro.
      */
     public static function release($id, $lockToken, array $options = [])
     {
@@ -705,14 +837,19 @@ class QueueHelper
         }
     }
 
-    /*
-     * Registra um erro. Se ainda houver tentativas, o job vai para 'retry'
-     * e volta depois de uma espera crescente (30s, 60s, 120s… até 1h);
-     * senão, vai para 'failed'.
+    /**
+     * Registra um erro no job.
      *
-     * Opções:
-     *   delay_seconds  espera fixa até a próxima tentativa
-     *   permanent      true: falha de vez, sem novas tentativas (ex.: dado inválido)
+     * Se ainda houver tentativas, o job vai para 'retry' e volta depois de uma espera crescente
+     * (30s, 60s, 120s... até 1h); senão, vai para 'failed'.
+     * Opções: 'delay_seconds' (espera fixa até a próxima tentativa), 'permanent'
+     * (true: falha de vez, sem novas tentativas, ex.: dado inválido).
+     *
+     * @param int|string $id Id do job.
+     * @param string $lockToken lock_token recebido em next().
+     * @param string $errorMessage Mensagem do erro (vazia vira uma mensagem padrão; até 50 000 caracteres).
+     * @param array{delay_seconds?: int, permanent?: bool} $options
+     * @return bool false se o lock foi perdido ou houve erro.
      */
     public static function fail($id, $lockToken, $errorMessage, array $options = [])
     {
@@ -784,13 +921,17 @@ class QueueHelper
      * Gestão (telas, APIs, manutenção)
      * ------------------------------------------------------------------ */
 
-    /*
-     * Cancela um job pendente ou aguardando retry. Um job em processamento
-     * só é cancelado com $force = true: o worker percebe no próximo
-     * heartbeat/progress (que passam a devolver false) e não consegue mais
-     * concluí-lo.
+    /**
+     * Cancela um job pendente ou aguardando retry.
      *
+     * Um job em processamento só é cancelado com $force = true: o worker percebe no próximo
+     * heartbeat/progress (que passam a devolver false) e não consegue mais concluí-lo.
      * Com $userId, só o dono do job pode cancelar.
+     *
+     * @param int|string $idOrUuid Id ou uuid do job.
+     * @param int|null $userId Usuário que pede o cancelamento (confere o dono); null não confere.
+     * @param bool $force true para cancelar também um job em processamento.
+     * @return bool false se não existe, não pode mais ser cancelado ou não é do usuário (veja lastError()).
      */
     public static function cancel($idOrUuid, $userId = null, $force = false)
     {
@@ -848,10 +989,15 @@ class QueueHelper
         }
     }
 
-    /*
+    /**
      * Recoloca na fila um job falho ou cancelado, zerando as tentativas.
-     * O progresso é mantido, para jobs que retomam de onde pararam.
-     * Opção: reset_progress = true zera também o progresso.
+     *
+     * O progresso é mantido, para jobs que retomam de onde pararam. Opção 'reset_progress' (true) zera também o progresso.
+     *
+     * @param int|string $idOrUuid Id ou uuid do job.
+     * @param int|null $userId Usuário que pede (confere o dono); null não confere.
+     * @param array{reset_progress?: bool} $options
+     * @return bool false se o job não for falho/cancelado, não for do usuário ou houver erro.
      */
     public static function retry($idOrUuid, $userId = null, array $options = [])
     {
@@ -912,14 +1058,14 @@ class QueueHelper
         }
     }
 
-    /*
-     * Recupera jobs de workers que morreram (sem heartbeat há mais de
-     * retry_after_seconds do job). Eles voltam para 'retry' ou, sem
-     * tentativas restantes, vão para 'failed'. O worker chama este método
-     * ao iniciar; chame também num cron se usar outro tipo de consumidor.
+    /**
+     * Recupera jobs de workers que morreram (sem heartbeat há mais de retry_after_seconds do job).
      *
-     * $defaultRetryAfterSeconds só é usado para jobs gravados sem
-     * retry_after_seconds. Devolve quantos jobs foram recuperados.
+     * Eles voltam para 'retry' ou, sem tentativas restantes, vão para 'failed'. O worker chama este
+     * método ao iniciar; chame também num cron se usar outro tipo de consumidor.
+     *
+     * @param int|null $defaultRetryAfterSeconds Só usado para jobs gravados sem retry_after_seconds; null usa o padrão da classe.
+     * @return int Quantos jobs foram recuperados (0 em erro).
      */
     public static function releaseExpiredLocks($defaultRetryAfterSeconds = null)
     {
@@ -997,9 +1143,11 @@ class QueueHelper
         }
     }
 
-    /*
-     * Busca um job pelo id ou uuid. Devolve o objeto completo (payload e
-     * resultado já como array) ou null.
+    /**
+     * Busca um job pelo id ou uuid.
+     *
+     * @param int|string $idOrUuid Id numérico ou uuid.
+     * @return stdClass|null Objeto completo (payload e resultado já como array) ou null se não existir ou houver erro.
      */
     public static function find($idOrUuid)
     {
@@ -1020,9 +1168,17 @@ class QueueHelper
         }
     }
 
-    /*
+    /**
      * Situação do job para mostrar ao usuário (sem payload e sem lock).
-     * Com $userId, só o dono pode consultar.
+     *
+     * Com $userId, só o dono pode consultar. Nunca lança exceção.
+     *
+     * @param int|string $idOrUuid Id ou uuid do job.
+     * @param int|null $userId Usuário que consulta (confere o dono); null não confere.
+     * @return array{success: bool, status: string, mensagem: string, data: array{id?: int, uuid?: string, queue?: string, tipo?: string, status?: string, finalizado?: bool, prioridade?: int, progresso?: float, total?: float, percentual?: float, tentativas?: int, max_tentativas?: int, timeout_seconds?: int, retry_after_seconds?: int, disponivel_em?: string, iniciado_em?: string|null, finalizado_em?: string|null, started_by?: string|null, usuario_id?: int|null, resultado?: array<string, mixed>, erro?: string|null, criado_em?: string, atualizado_em?: string}}
+     *    Em erro, success false e 'data' vazio.
+     *
+     * @example $s = QueueHelper::status($uuid, $userId); $s['data']['percentual'];
      */
     public static function status($idOrUuid, $userId = null)
     {
@@ -1074,10 +1230,16 @@ class QueueHelper
         }
     }
 
-    /*
+    /**
      * Lista jobs, do mais prioritário e mais novo para o mais antigo.
-     * Filtros: queue, tipo, status (texto ou array), usuario_id, uuid,
-     * date_start, date_end (criado_em, UTC).
+     *
+     * Filtros: 'queue', 'tipo', 'status' (texto ou lista), 'usuario_id', 'uuid',
+     * 'date_start' e 'date_end' (sobre criado_em, UTC).
+     *
+     * @param array{queue?: string, tipo?: string, status?: string|string[], usuario_id?: int, uuid?: string, date_start?: string|\DateTimeInterface|int, date_end?: string|\DateTimeInterface|int} $filters
+     * @param int $limit De 1 a 500.
+     * @param int $offset Quantos pular.
+     * @return array<int, stdClass> Objetos do job; lista vazia em erro.
      */
     public static function list(array $filters = [], $limit = 50, $offset = 0)
     {
@@ -1110,8 +1272,11 @@ class QueueHelper
         }
     }
 
-    /*
+    /**
      * Quantos jobs atendem aos filtros (os mesmos de list()).
+     *
+     * @param array{queue?: string, tipo?: string, status?: string|string[], usuario_id?: int, uuid?: string, date_start?: string|\DateTimeInterface|int, date_end?: string|\DateTimeInterface|int} $filters
+     * @return int 0 em erro.
      */
     public static function count(array $filters = [])
     {
@@ -1135,11 +1300,14 @@ class QueueHelper
         }
     }
 
-    /*
-     * Quantidade de jobs por status, para painéis e monitoramento:
-     * ['pending' => 3, 'processing' => 1, ..., 'total' => 40,
-     *  'mais_antigo_pendente' => '2026-01-01 10:00:00' ou null].
-     * Os filtros são os mesmos de list().
+    /**
+     * Quantidade de jobs por status, para painéis e monitoramento.
+     *
+     * Os filtros são os mesmos de list() (o filtro 'status' é ignorado).
+     * 'mais_antigo_pendente' é a data (UTC) do job pendente/retry mais antigo, ou null.
+     *
+     * @param array{queue?: string, tipo?: string, usuario_id?: int, uuid?: string, date_start?: string|\DateTimeInterface|int, date_end?: string|\DateTimeInterface|int} $filters
+     * @return array{pending: int, processing: int, retry: int, completed: int, failed: int, cancelled: int, total: int, mais_antigo_pendente: string|null}
      */
     public static function stats(array $filters = [])
     {
@@ -1189,10 +1357,16 @@ class QueueHelper
         return $stats;
     }
 
-    /*
-     * Apaga jobs finalizados antes de uma data (UTC). Aceita
-     * 'Y-m-d H:i:s', 'Y-m-d', DateTime, timestamp ou um texto relativo
-     * como '-30 days'. Apaga no máximo $limit por chamada.
+    /**
+     * Apaga jobs finalizados antes de uma data (UTC).
+     *
+     * Aceita 'Y-m-d H:i:s', 'Y-m-d', DateTime, timestamp ou um texto relativo como '-30 days'.
+     * Só apaga jobs completed, failed ou cancelled, no máximo $limit por chamada.
+     *
+     * @param string|\DateTimeInterface|int $dateBefore Data limite.
+     * @param string[] $statuses Status a apagar ('completed', 'failed', 'cancelled'); vazio apaga os três.
+     * @param int $limit De 1 a 10000.
+     * @return int Quantos jobs foram apagados (0 em erro).
      */
     public static function purge($dateBefore, array $statuses = [], $limit = 1000)
     {
@@ -1252,9 +1426,13 @@ class QueueHelper
         }
     }
 
-    /*
-     * Cria a tabela da fila se ela ainda não existir (MySQL/MariaDB ou
-     * PostgreSQL). Lança exceção em caso de erro: use na instalação.
+    /**
+     * Cria a tabela da fila se ela ainda não existir (MySQL/MariaDB ou PostgreSQL).
+     *
+     * Lança exceção em caso de erro: use na instalação.
+     *
+     * @return bool true se criou; false se a tabela já existia.
+     * @throws Throwable Erro de banco ao criar a tabela.
      */
     public static function createTable()
     {

@@ -9,6 +9,14 @@ if (!class_exists('PlatformHelper', false)) {
     require_once __DIR__ . '/PlatformHelper.php';
 }
 
+/**
+ * Exporta listas para CSV, em arquivo (csv()) ou como download direto (download()).
+ *
+ * Colunas com rótulo e cálculo, proteção contra injeção de fórmulas no Excel, BOM para acentos
+ * e consultas grandes lidas em lotes (generatorFromQuery()). Arquivos só dentro do site (JPATH_SITE).
+ *
+ * @see docs/export-helper.html
+ */
 class ExportHelper
 {
     private static $defaultBaseDirectory = null;
@@ -894,6 +902,13 @@ class ExportHelper
         }
     }
 
+    /**
+     * Define a pasta base dos arquivos exportados (padrão: raiz do site). Prefira administrator/tmp ou uma pasta bloqueada por .htaccess.
+     *
+     * @param string $directory Caminho relativo à raiz do site ou absoluto dentro de JPATH_SITE.
+     * @return string Caminho absoluto resolvido.
+     * @throws RuntimeException Se a pasta ficar fora de JPATH_SITE.
+     */
     public static function setBaseDirectory($directory)
     {
         self::$defaultBaseDirectory = self::resolveBaseDirectory(
@@ -903,6 +918,11 @@ class ExportHelper
         return self::$defaultBaseDirectory;
     }
 
+    /**
+     * Pasta base atual dos arquivos exportados.
+     *
+     * @return string Caminho absoluto.
+     */
     public static function getBaseDirectory()
     {
         return self::resolveBaseDirectory(
@@ -910,6 +930,13 @@ class ExportHelper
         );
     }
 
+    /**
+     * Define a categoria do log das exportações (padrão: export_helper). Caracteres fora de [a-zA-Z0-9_.-] viram '_'.
+     *
+     * @param string $category Nome da categoria.
+     * @return void
+     * @throws InvalidArgumentException Se estiver vazia.
+     */
     public static function setLogCategory($category)
     {
         $category = trim((string) $category);
@@ -927,6 +954,12 @@ class ExportHelper
         );
     }
 
+    /**
+     * Define a pasta do arquivo de log das exportações.
+     *
+     * @param string $directory Caminho da pasta.
+     * @return string Caminho resolvido.
+     */
     public static function setLogDirectory($directory)
     {
         self::$logDirectory = self::resolveLogDirectory(
@@ -936,6 +969,13 @@ class ExportHelper
         return self::$logDirectory;
     }
 
+    /**
+     * Define a permissão das pastas criadas (padrão 0755).
+     *
+     * @param int $permission Permissão octal, ex.: 0755.
+     * @return void
+     * @throws InvalidArgumentException Se for menor ou igual a zero.
+     */
     public static function setDirectoryPermission($permission)
     {
         $permission = (int) $permission;
@@ -949,6 +989,13 @@ class ExportHelper
         self::$directoryPermission = $permission;
     }
 
+    /**
+     * Define a permissão dos arquivos criados (padrão 0644).
+     *
+     * @param int $permission Permissão octal, ex.: 0644.
+     * @return void
+     * @throws InvalidArgumentException Se for menor ou igual a zero.
+     */
     public static function setFilePermission($permission)
     {
         $permission = (int) $permission;
@@ -962,6 +1009,13 @@ class ExportHelper
         self::$filePermission = $permission;
     }
 
+    /**
+     * Define o limite de linhas por exportação (padrão 500.000); acima dele a exportação falha.
+     *
+     * @param int $maxRows Máximo de linhas.
+     * @return void
+     * @throws InvalidArgumentException Se for menor ou igual a zero.
+     */
     public static function setMaxRows($maxRows)
     {
         $maxRows = (int) $maxRows;
@@ -975,6 +1029,13 @@ class ExportHelper
         self::$maxRows = $maxRows;
     }
 
+    /**
+     * Tamanho legível em bytes/KB/MB/GB/TB: 1572864 -> '1.5 MB'.
+     *
+     * @param int|float|string $bytes Tamanho em bytes (negativo vira 0).
+     * @param int $precision Casas decimais.
+     * @return string
+     */
     public static function formatBytes($bytes, $precision = 2)
     {
         $bytes = max(0, (int) $bytes);
@@ -1004,6 +1065,27 @@ class ExportHelper
             $units[$power];
     }
 
+    /**
+     * Grava o CSV num arquivo (relativo à base, criada se não existir).
+     *
+     * Nunca lança: em falha devolve success = false e registra no log.
+     * Opções (array<string, mixed>): 'delimiter' (string, 1 caractere; padrão ';'), 'enclosure' (string; padrão '"'),
+     * 'escape' (string; padrão '' = RFC 4180), 'headers' (bool; padrão true, escreve os títulos),
+     * 'utf8_bom' (bool; padrão false), 'protect_csv_injection' (bool; padrão true), 'max_rows' (int; padrão setMaxRows()),
+     * 'on_row' (callable(array|object $linha, int $indice, int $escritas)), 'on_progress' (callable(int $escritas)),
+     * 'progress_every' (int; padrão 1000),
+     * 'overwrite' (bool; padrão true, só aqui).
+     *
+     * @param string $filePath Caminho do arquivo, relativo à pasta base.
+     * @param array<int, array<string, mixed>|object>|Traversable $rows Linhas (array, Traversable ou generator; cada linha é array ou objeto).
+     * @param array<int|string, string|callable|array{label?: string, key?: string, callback?: callable}> $columns Colunas: 'chave', 'chave' => 'Título',
+     *        'a.b' => 'Título' (caminho com ponto), 'chave' => callable($linha, $indice) ou 'chave' => ['label' =>, 'key' =>, 'callback' =>]; também lista de ['key' =>, 'label' =>].
+     * @param string|null $baseDirectory Pasta base; null usa setBaseDirectory().
+     * @param array<string, mixed> $options Veja as opções acima.
+     * @return array{success: bool, status: string, mensagem: string, data: array, errors: array} Envelope; em sucesso, data traz 'file' (path, relative_path, site_relative_path, url, base_directory, file_name, extension, size, size_formatted, created_at) e 'export' (rows_written, bytes_written, delimiter, enclosure, escape).
+     *
+     * @example ExportHelper::csv('exportacoes/clientes.csv', $linhas, ['id' => 'Código', 'nome' => 'Nome'], 'administrator/tmp');
+     */
     public static function csv($filePath, $rows, array $columns, $baseDirectory = null, array $options = array())
     {
         try {
@@ -1093,6 +1175,25 @@ class ExportHelper
         }
     }
 
+    /**
+     * Envia o CSV direto para o navegador, sem gravar no disco.
+     *
+     * Limpa os buffers de saída, manda os cabeçalhos de download e escreve linha a linha. Chame $app->close() logo depois.
+     * Opções (array<string, mixed>): 'delimiter' (string, 1 caractere; padrão ';'), 'enclosure' (string; padrão '"'),
+     * 'escape' (string; padrão '' = RFC 4180), 'headers' (bool; padrão true, escreve os títulos),
+     * 'utf8_bom' (bool; padrão false), 'protect_csv_injection' (bool; padrão true), 'max_rows' (int; padrão setMaxRows()),
+     * 'on_row' (callable(array|object $linha, int $indice, int $escritas)), 'on_progress' (callable(int $escritas)),
+     * 'progress_every' (int; padrão 1000).
+     *
+     * @param string $fileName Nome do arquivo no download.
+     * @param array<int, array<string, mixed>|object>|Traversable $rows Linhas (array, Traversable ou generator; cada linha é array ou objeto).
+     * @param array<int|string, string|callable|array{label?: string, key?: string, callback?: callable}> $columns Colunas: 'chave', 'chave' => 'Título',
+     *        'a.b' => 'Título' (caminho com ponto), 'chave' => callable($linha, $indice) ou 'chave' => ['label' =>, 'key' =>, 'callback' =>]; também lista de ['key' =>, 'label' =>].
+     * @param array<string, mixed> $options Veja as opções acima.
+     * @return bool false se falhar (já registrado no log).
+     *
+     * @example ExportHelper::download('pedidos.csv', $linhas, ['id' => 'Pedido', 'total' => 'Total'], ['utf8_bom' => true]);
+     */
     public static function download($fileName, $rows, array $columns, array $options = array())
     {
         try {
@@ -1193,6 +1294,19 @@ class ExportHelper
         );
     }
 
+    /**
+     * Executa a consulta (banco padrão do Joomla) e grava o resultado como CSV em arquivo.
+     *
+     * Carrega todas as linhas na memória: para consultas grandes use csv() com generatorFromQuery().
+     *
+     * @param string $filePath Caminho do arquivo, relativo à pasta base.
+     * @param string|object|array $query SQL em texto, query do Joomla, Builder do Laravel ou array(sql, bindings).
+     * @param array<int|string, string|callable|array{label?: string, key?: string, callback?: callable}> $columns Colunas: 'chave', 'chave' => 'Título',
+     *        'a.b' => 'Título' (caminho com ponto), 'chave' => callable($linha, $indice) ou 'chave' => ['label' =>, 'key' =>, 'callback' =>]; também lista de ['key' =>, 'label' =>].
+     * @param string|null $baseDirectory Pasta base; null usa setBaseDirectory().
+     * @param array<string, mixed> $options Mesmas opções de csv().
+     * @return array{success: bool, status: string, mensagem: string, data: array, errors: array} Envelope; em sucesso, data traz 'file' (path, relative_path, site_relative_path, url, base_directory, file_name, extension, size, size_formatted, created_at) e 'export' (rows_written, bytes_written, delimiter, enclosure, escape).
+     */
     public static function fromQuery($filePath, $query, array $columns, $baseDirectory = null, array $options = array())
     {
         try {
@@ -1223,6 +1337,18 @@ class ExportHelper
         }
     }
 
+    /**
+     * Executa a consulta (banco padrão do Joomla) e envia o resultado como download CSV.
+     *
+     * Carrega todas as linhas na memória: para consultas grandes use download() com generatorFromQuery().
+     *
+     * @param string $fileName Nome do arquivo no download.
+     * @param string|object|array $query SQL em texto, query do Joomla, Builder do Laravel ou array(sql, bindings).
+     * @param array<int|string, string|callable|array{label?: string, key?: string, callback?: callable}> $columns Colunas: 'chave', 'chave' => 'Título',
+     *        'a.b' => 'Título' (caminho com ponto), 'chave' => callable($linha, $indice) ou 'chave' => ['label' =>, 'key' =>, 'callback' =>]; também lista de ['key' =>, 'label' =>].
+     * @param array<string, mixed> $options Mesmas opções de download().
+     * @return bool false se falhar.
+     */
     public static function downloadFromQuery($fileName, $query, array $columns, array $options = array())
     {
         try {
@@ -1249,6 +1375,18 @@ class ExportHelper
         }
     }
 
+    /**
+     * Lê a consulta em lotes (LIMIT/OFFSET) e entrega linha a linha, sem estourar a memória.
+     *
+     * A consulta precisa de ORDER BY por coluna única (ex.: id): sem ordem estável o banco pode repetir ou pular linhas entre lotes.
+     *
+     * @param string|object|array $query SQL em texto, query do Joomla, Builder do Laravel ou array(sql, bindings).
+     * @param int $batchSize Linhas por lote (limitado entre 1 e 10.000).
+     * @return Generator<int, array<string, mixed>|object> Uma linha por iteração.
+     * @throws InvalidArgumentException Se a query for inválida (lançada ao iniciar a iteração).
+     *
+     * @example ExportHelper::download('x.csv', ExportHelper::generatorFromQuery($query), $colunas);
+     */
     public static function generatorFromQuery($query, $batchSize = 1000)
     {
         self::validateQuery($query);
@@ -1281,6 +1419,16 @@ class ExportHelper
         }
     }
 
+    /**
+     * Nome de arquivo CSV imprevisível: prefixo + data + 32 caracteres aleatórios + '.csv'.
+     *
+     * Use em arquivos gravados em pasta acessível: o nome não pode ser adivinhado.
+     *
+     * @param string $prefix Prefixo (só [a-zA-Z0-9_-] é mantido; vazio vira 'exportacao').
+     * @return string Ex.: 'clientes_20261005143000_9f2c....csv'.
+     *
+     * @example ExportHelper::temporaryFileName('clientes');
+     */
     public static function temporaryFileName($prefix = 'exportacao')
     {
         $prefix = preg_replace(

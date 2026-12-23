@@ -16,8 +16,24 @@ defined('_JEXEC') or die;
  * Cada item guarda o próprio prazo; null e false também são guardados.
  */
 
+/**
+ * Cache de resultados caros (dashboards, totais, respostas de API,
+ * listas de selects) sobre o cache do Joomla 3, 4 e 5: usa o handler
+ * configurado no site (arquivo, Redis, Memcached, APCu) e funciona mesmo
+ * com o cache do site desligado.
+ *
+ *   $totais = CacheHelper::remember('dashboard:totais', 300, function () {
+ *       return DashboardService::totais();
+ *   });
+ *   CacheHelper::flushPrefix('dashboard');   // invalida dashboard:*
+ *
+ * Cada item guarda o próprio prazo; null e false também são guardados.
+ *
+ * @see docs/cache-helper.html
+ */
 class CacheHelper
 {
+    /** @var string Grupo padrão do cache no Joomla. */
     const GROUP = 'helpers_cache';
 
     private static $enabled = true;
@@ -34,11 +50,20 @@ class CacheHelper
 
     private static $stats = array('hits' => 0, 'misses' => 0, 'writes' => 0);
 
-    /*
+    /**
      * Devolve o valor guardado ou executa $callback, guarda e devolve.
      * Com o LockHelper carregado, só um processo recalcula uma chave
      * expirada; os outros esperam (até 10 s) e leem o resultado.
      * Opções: 'lock' => false desliga a espera; 'lock_wait' => segundos.
+     *
+     * @param string $key Chave; o que vem antes do primeiro ':' é o prefixo usado por flushPrefix().
+     * @param int $seconds Validade em segundos (0 = sem prazo).
+     * @param callable $callback Calcula o valor quando não está no cache.
+     * @param array{lock?: bool, lock_wait?: float|int} $options Opções: 'lock' (bool), 'lock_wait' (segundos).
+     * @return mixed Valor do cache ou o retornado por $callback.
+     * @throws InvalidArgumentException Se $callback não for chamável.
+     *
+     * @example $t = CacheHelper::remember('dashboard:totais', 300, function () { return Totais::calcular(); });
      */
     public static function remember($key, $seconds, $callback, array $options = array())
     {
@@ -93,14 +118,27 @@ class CacheHelper
         return $value;
     }
 
-    /*
+    /**
      * remember() sem prazo (até ser apagado ou o cache ser limpo).
+     *
+     * @param string $key Chave.
+     * @param callable $callback Calcula o valor quando não está no cache.
+     * @param array{lock?: bool, lock_wait?: float|int} $options Opções de remember().
+     * @return mixed
+     * @throws InvalidArgumentException Se $callback não for chamável.
      */
     public static function rememberForever($key, $callback, array $options = array())
     {
         return self::remember($key, 0, $callback, $options);
     }
 
+    /**
+     * Lê um item do cache.
+     *
+     * @param string $key Chave.
+     * @param mixed $default Valor devolvido se não existir ou estiver vencido.
+     * @return mixed
+     */
     public static function get($key, $default = null)
     {
         $found = false;
@@ -109,6 +147,12 @@ class CacheHelper
         return $found ? $value : $default;
     }
 
+    /**
+     * Indica se o item existe e não venceu (null e false guardados contam).
+     *
+     * @param string $key Chave.
+     * @return bool
+     */
     public static function has($key)
     {
         $found = false;
@@ -117,9 +161,14 @@ class CacheHelper
         return $found;
     }
 
-    /*
+    /**
      * Guarda $value por $seconds segundos (0 = sem prazo). Devolve false
      * se o armazenamento falhar (o sistema segue sem cache).
+     *
+     * @param string $key Chave.
+     * @param mixed $value Valor serializável.
+     * @param int $seconds Validade em segundos (0 = sem prazo).
+     * @return bool false se o cache estiver desligado ou a gravação falhar.
      */
     public static function set($key, $value, $seconds = 0)
     {
@@ -157,6 +206,12 @@ class CacheHelper
         }
     }
 
+    /**
+     * Apaga um item do cache.
+     *
+     * @param string $key Chave.
+     * @return bool false se a remoção falhar.
+     */
     public static function forget($key)
     {
         $id = self::id($key);
@@ -173,8 +228,12 @@ class CacheHelper
         }
     }
 
-    /*
+    /**
      * Lê e apaga (ex.: aviso mostrado uma vez).
+     *
+     * @param string $key Chave.
+     * @param mixed $default Valor devolvido se não existir.
+     * @return mixed
      */
     public static function pull($key, $default = null)
     {
@@ -184,9 +243,14 @@ class CacheHelper
         return $value;
     }
 
-    /*
+    /**
      * Soma $by a um contador guardado (cria com 0). Não é atômico entre
      * processos: para limites de tentativas use o RateLimitHelper.
+     *
+     * @param string $key Chave do contador.
+     * @param int $by Quanto somar (padrão 1).
+     * @param int $seconds Validade em segundos (0 = sem prazo).
+     * @return int Novo valor do contador.
      */
     public static function increment($key, $by = 1, $seconds = 0)
     {
@@ -196,10 +260,14 @@ class CacheHelper
         return $value;
     }
 
-    /*
+    /**
      * Invalida todas as chaves de um prefixo: 'dashboard' apaga
      * 'dashboard:totais', 'dashboard:grafico:2026'... O prefixo é a parte
      * antes do primeiro ':' da chave. Custo constante (não percorre itens).
+     *
+     * @param string $prefix Prefixo (sem os ':').
+     * @return bool
+     * @throws InvalidArgumentException Se $prefix estiver vazio.
      */
     public static function flushPrefix($prefix)
     {
@@ -214,8 +282,10 @@ class CacheHelper
         return self::setRaw('__v:' . $prefix, self::newVersion());
     }
 
-    /*
+    /**
      * Apaga tudo do CacheHelper (só o grupo dele, não o cache do site).
+     *
+     * @return bool false se a limpeza falhar.
      */
     public static function flush()
     {
@@ -233,15 +303,25 @@ class CacheHelper
         }
     }
 
+    /**
+     * Liga ou desliga o cache (desligado, nada é lido nem gravado).
+     *
+     * @param bool $enabled
+     * @return void
+     */
     public static function setEnabled($enabled)
     {
         self::$enabled = (bool) $enabled;
         self::$memory = array();
     }
 
-    /*
+    /**
      * Grupo do cache do Joomla (padrão 'helpers_cache'). Útil para
      * separar componentes: CacheHelper::setGroup('com_loja').
+     *
+     * @param string $group Nome do grupo (caracteres fora de [a-zA-Z0-9_.-] viram '_').
+     * @return void
+     * @throws InvalidArgumentException Se o grupo ficar vazio.
      */
     public static function setGroup($group)
     {
@@ -255,8 +335,11 @@ class CacheHelper
         self::$memory = array();
     }
 
-    /*
+    /**
      * Usa outro controlador de cache (ex.: para testes). null volta ao do Joomla.
+     *
+     * @param object|null $controller Objeto com setLifeTime(), get(), store(), remove() e clean() (como o do Joomla).
+     * @return void
      */
     public static function setController($controller)
     {
@@ -264,6 +347,11 @@ class CacheHelper
         self::$memory = array();
     }
 
+    /**
+     * Contadores desta requisição.
+     *
+     * @return array{hits: int, misses: int, writes: int}
+     */
     public static function stats()
     {
         return self::$stats;
@@ -271,9 +359,13 @@ class CacheHelper
 
     // ------------------------------------------------------------------
 
-    /*
+    /**
      * Leitura ignorando a memória da requisição (usada dentro da trava).
      * Pública só para o remember() a chamar de dentro da closure.
+     *
+     * @param string $key Chave.
+     * @param bool &$found Recebe true se o item foi encontrado.
+     * @return mixed
      */
     public static function readFresh($key, &$found)
     {

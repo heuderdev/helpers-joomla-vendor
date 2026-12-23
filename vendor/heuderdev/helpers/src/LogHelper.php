@@ -9,22 +9,54 @@ if (!class_exists('PlatformHelper', false)) {
     require_once __DIR__ . '/PlatformHelper.php';
 }
 
+/**
+ * Log de aplicação em arquivos por categoria e nível, com contexto em JSON e dados sensíveis mascarados.
+ *
+ * Funciona no Joomla 3 a 6, no Laravel e em PHP puro (via PlatformHelper). Cada registro leva request_id, usuário,
+ * método, URI e IP. Nunca lança exceção ao gravar: os métodos de log devolvem false em caso de falha.
+ *
+ * @see docs/log-helper.html
+ */
 class LogHelper
 {
+    /**
+     * @var string Nível de severidade 'debug'.
+     */
     const LEVEL_DEBUG = 'debug';
 
+    /**
+     * @var string Nível de severidade 'info'.
+     */
     const LEVEL_INFO = 'info';
 
+    /**
+     * @var string Nível de severidade 'notice'.
+     */
     const LEVEL_NOTICE = 'notice';
 
+    /**
+     * @var string Nível de severidade 'warning'.
+     */
     const LEVEL_WARNING = 'warning';
 
+    /**
+     * @var string Nível de severidade 'error'.
+     */
     const LEVEL_ERROR = 'error';
 
+    /**
+     * @var string Nível de severidade 'critical'.
+     */
     const LEVEL_CRITICAL = 'critical';
 
+    /**
+     * @var string Nível de severidade 'alert'.
+     */
     const LEVEL_ALERT = 'alert';
 
+    /**
+     * @var string Nível de severidade 'emergency'.
+     */
     const LEVEL_EMERGENCY = 'emergency';
 
     private static $defaultCategory = 'application';
@@ -500,16 +532,38 @@ class LogHelper
         }
     }
 
+    /**
+     * Liga ou desliga todo o log; desligado, os métodos de log não gravam e devolvem false.
+     *
+     * @param bool $enabled
+     * @return void
+     */
     public static function setEnabled($enabled)
     {
         self::$enabled = (bool) $enabled;
     }
 
+    /**
+     * Define a categoria usada quando o log é chamado sem categoria (padrão 'application').
+     *
+     * A categoria é normalizada: só letras, números, '_', '.' e '-' (até 100 caracteres).
+     *
+     * @param string $category
+     * @return void
+     */
     public static function setDefaultCategory($category)
     {
         self::$defaultCategory = self::normalizeCategory($category);
     }
 
+    /**
+     * Define a pasta dos arquivos de log; precisa ficar dentro da raiz do site e é criada se não existir.
+     *
+     * @param string $directory Caminho absoluto ou relativo à raiz do site.
+     * @return string Caminho real da pasta definida.
+     * @throws InvalidArgumentException Se o caminho contiver '..' ou byte nulo.
+     * @throws RuntimeException Se estiver fora da raiz do site ou não puder ser criada.
+     */
     public static function setBaseDirectory($directory)
     {
         self::$baseDirectory = self::resolveBaseDirectory(
@@ -519,6 +573,12 @@ class LogHelper
         return self::$baseDirectory;
     }
 
+    /**
+     * Pasta onde os logs são gravados (a definida por setBaseDirectory() ou a padrão da plataforma).
+     *
+     * @return string
+     * @throws RuntimeException Se a raiz do site ou a pasta não puderem ser validadas.
+     */
     public static function getBaseDirectory()
     {
         return self::resolveBaseDirectory(
@@ -526,6 +586,13 @@ class LogHelper
         );
     }
 
+    /**
+     * Define a permissão usada ao criar a pasta de logs (padrão 0755).
+     *
+     * @param int $permission Ex.: 0755.
+     * @return void
+     * @throws InvalidArgumentException Se for menor ou igual a zero.
+     */
     public static function setDirectoryPermission($permission)
     {
         $permission = (int) $permission;
@@ -539,6 +606,13 @@ class LogHelper
         self::$directoryPermission = $permission;
     }
 
+    /**
+     * Define o ID da requisição que vai em todos os registros (cortado em 100 caracteres).
+     *
+     * @param string $requestId
+     * @return void
+     * @throws InvalidArgumentException Se vazio.
+     */
     public static function setRequestId($requestId)
     {
         $requestId = trim((string) $requestId);
@@ -555,6 +629,11 @@ class LogHelper
         );
     }
 
+    /**
+     * ID da requisição atual (UUID v4 gerado na primeira chamada, se não definido).
+     *
+     * @return string
+     */
     public static function getRequestId()
     {
         if (self::$requestId === null) {
@@ -564,6 +643,12 @@ class LogHelper
         return self::$requestId;
     }
 
+    /**
+     * Registra mais uma chave sensível cujo valor é mascarado no contexto (normalizada em minúsculas, '-' e espaço viram '_').
+     *
+     * @param string $key Ex.: 'cpf'.
+     * @return void
+     */
     public static function addSensitiveKey($key)
     {
         $key = self::normalizeKey($key);
@@ -576,11 +661,26 @@ class LogHelper
         }
     }
 
+    /**
+     * Mascara chaves sensíveis e corta textos longos de um contexto, como é feito antes de gravar.
+     *
+     * @param mixed $context Array, objeto ou valor.
+     * @return mixed Array sanitizado, null, ou texto cortado.
+     */
     public static function sanitize($context)
     {
         return self::sanitizeContext($context);
     }
 
+    /**
+     * Grava uma mensagem no nível debug.
+     *
+     * @param string                $message   Mensagem.
+     * @param string|null          $category  Categoria (arquivo <categoria>.<nivel>.php); null usa a padrão.
+     * @param array<string, mixed> $context   Dados extras (gravados em JSON; sensíveis são mascarados). 'log_directory' troca a pasta só nesta chamada.
+     * @param string|null          $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se o log estiver desligado ou a gravação falhar (nunca lança).
+     */
     public static function debug($message, $category = null, array $context = array(), $directory = null)
     {
         return self::write(
@@ -592,6 +692,15 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava uma mensagem no nível info.
+     *
+     * @param string                $message   Mensagem.
+     * @param string|null          $category  Categoria (arquivo <categoria>.<nivel>.php); null usa a padrão.
+     * @param array<string, mixed> $context   Dados extras (gravados em JSON; sensíveis são mascarados). 'log_directory' troca a pasta só nesta chamada.
+     * @param string|null          $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se o log estiver desligado ou a gravação falhar (nunca lança).
+     */
     public static function info($message, $category = null, array $context = array(), $directory = null)
     {
         return self::write(
@@ -603,6 +712,15 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava uma mensagem no nível notice.
+     *
+     * @param string                $message   Mensagem.
+     * @param string|null          $category  Categoria (arquivo <categoria>.<nivel>.php); null usa a padrão.
+     * @param array<string, mixed> $context   Dados extras (gravados em JSON; sensíveis são mascarados). 'log_directory' troca a pasta só nesta chamada.
+     * @param string|null          $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se o log estiver desligado ou a gravação falhar (nunca lança).
+     */
     public static function notice($message, $category = null, array $context = array(), $directory = null)
     {
         return self::write(
@@ -614,6 +732,15 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava uma mensagem no nível warning.
+     *
+     * @param string                $message   Mensagem.
+     * @param string|null          $category  Categoria (arquivo <categoria>.<nivel>.php); null usa a padrão.
+     * @param array<string, mixed> $context   Dados extras (gravados em JSON; sensíveis são mascarados). 'log_directory' troca a pasta só nesta chamada.
+     * @param string|null          $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se o log estiver desligado ou a gravação falhar (nunca lança).
+     */
     public static function warning($message, $category = null, array $context = array(), $directory = null)
     {
         return self::write(
@@ -625,6 +752,17 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava uma mensagem no nível error.
+     *
+     * @param string                $message   Mensagem.
+     * @param string|null          $category  Categoria (arquivo <categoria>.<nivel>.php); null usa a padrão.
+     * @param array<string, mixed> $context   Dados extras (gravados em JSON; sensíveis são mascarados). 'log_directory' troca a pasta só nesta chamada.
+     * @param string|null          $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se o log estiver desligado ou a gravação falhar (nunca lança).
+     *
+     * @example LogHelper::error('Falha ao salvar.', 'pedidos', array('pedido_id' => 15));
+     */
     public static function error($message, $category = null, array $context = array(), $directory = null)
     {
         return self::write(
@@ -636,6 +774,15 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava uma mensagem no nível critical.
+     *
+     * @param string                $message   Mensagem.
+     * @param string|null          $category  Categoria (arquivo <categoria>.<nivel>.php); null usa a padrão.
+     * @param array<string, mixed> $context   Dados extras (gravados em JSON; sensíveis são mascarados). 'log_directory' troca a pasta só nesta chamada.
+     * @param string|null          $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se o log estiver desligado ou a gravação falhar (nunca lança).
+     */
     public static function critical($message, $category = null, array $context = array(), $directory = null)
     {
         return self::write(
@@ -647,6 +794,15 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava uma mensagem no nível alert.
+     *
+     * @param string                $message   Mensagem.
+     * @param string|null          $category  Categoria (arquivo <categoria>.<nivel>.php); null usa a padrão.
+     * @param array<string, mixed> $context   Dados extras (gravados em JSON; sensíveis são mascarados). 'log_directory' troca a pasta só nesta chamada.
+     * @param string|null          $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se o log estiver desligado ou a gravação falhar (nunca lança).
+     */
     public static function alert($message, $category = null, array $context = array(), $directory = null)
     {
         return self::write(
@@ -658,6 +814,15 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava uma mensagem no nível emergency.
+     *
+     * @param string                $message   Mensagem.
+     * @param string|null          $category  Categoria (arquivo <categoria>.<nivel>.php); null usa a padrão.
+     * @param array<string, mixed> $context   Dados extras (gravados em JSON; sensíveis são mascarados). 'log_directory' troca a pasta só nesta chamada.
+     * @param string|null          $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se o log estiver desligado ou a gravação falhar (nunca lança).
+     */
     public static function emergency($message, $category = null, array $context = array(), $directory = null)
     {
         return self::write(
@@ -669,6 +834,17 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava uma exceção (nível error) com classe, código, mensagem, arquivo, linha e trace no contexto.
+     *
+     * @param Throwable $error
+     * @param string|null $category Categoria; null usa a padrão.
+     * @param array<string, mixed> $context Dados extras.
+     * @param string|null $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se desligado ou se falhar (nunca lança).
+     *
+     * @example LogHelper::exception($e, 'pedidos');
+     */
     public static function exception(Throwable $error, $category = null, array $context = array(), $directory = null)
     {
         $exceptionContext = array(
@@ -696,6 +872,15 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava um erro de banco (categoria 'database', nível error), com a consulta SQL cortada em 15000 caracteres.
+     *
+     * @param Throwable $error
+     * @param string|null $query SQL que falhou.
+     * @param array<string, mixed> $context Dados extras.
+     * @param string|null $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se desligado ou se falhar.
+     */
     public static function database(Throwable $error, $query = null, array $context = array(), $directory = null)
     {
         if ($query !== null) {
@@ -713,6 +898,14 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava um evento de segurança (categoria 'security', nível warning).
+     *
+     * @param string $message Mensagem.
+     * @param array<string, mixed> $context Dados extras.
+     * @param string|null $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se desligado ou se falhar.
+     */
     public static function security($message, array $context = array(), $directory = null)
     {
         return self::warning(
@@ -723,6 +916,15 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava uma mensagem na categoria 'api'.
+     *
+     * @param string                $message   Mensagem.
+     * @param array<string, mixed> $context   Dados extras (sensíveis são mascarados).
+     * @param string               $level     Um de LEVEL_*; inválido vira 'info'.
+     * @param string|null          $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se desligado ou se falhar (nunca lança).
+     */
     public static function api($message, array $context = array(), $level = self::LEVEL_INFO, $directory = null)
     {
         return self::write(
@@ -734,6 +936,15 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava uma mensagem na categoria 'upload'.
+     *
+     * @param string                $message   Mensagem.
+     * @param array<string, mixed> $context   Dados extras (sensíveis são mascarados).
+     * @param string               $level     Um de LEVEL_*; inválido vira 'info'.
+     * @param string|null          $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se desligado ou se falhar (nunca lança).
+     */
     public static function upload($message, array $context = array(), $level = self::LEVEL_INFO, $directory = null)
     {
         return self::write(
@@ -745,6 +956,15 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava uma mensagem na categoria 'queue'.
+     *
+     * @param string                $message   Mensagem.
+     * @param array<string, mixed> $context   Dados extras (sensíveis são mascarados).
+     * @param string               $level     Um de LEVEL_*; inválido vira 'info'.
+     * @param string|null          $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se desligado ou se falhar (nunca lança).
+     */
     public static function queue($message, array $context = array(), $level = self::LEVEL_INFO, $directory = null)
     {
         return self::write(
@@ -756,6 +976,15 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava uma mensagem na categoria 'audit'.
+     *
+     * @param string                $message   Mensagem.
+     * @param array<string, mixed> $context   Dados extras (sensíveis são mascarados).
+     * @param string               $level     Um de LEVEL_*; inválido vira 'info'.
+     * @param string|null          $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se desligado ou se falhar (nunca lança).
+     */
     public static function audit($message, array $context = array(), $level = self::LEVEL_INFO, $directory = null)
     {
         return self::write(
@@ -767,6 +996,15 @@ class LogHelper
         );
     }
 
+    /**
+     * Grava uma mensagem na categoria 'payment'.
+     *
+     * @param string                $message   Mensagem.
+     * @param array<string, mixed> $context   Dados extras (sensíveis são mascarados).
+     * @param string               $level     Um de LEVEL_*; inválido vira 'info'.
+     * @param string|null          $directory Pasta dos logs só para esta chamada.
+     * @return bool true se gravou; false se desligado ou se falhar (nunca lança).
+     */
     public static function payment($message, array $context = array(), $level = self::LEVEL_INFO, $directory = null)
     {
         return self::write(

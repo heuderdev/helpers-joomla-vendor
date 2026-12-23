@@ -129,6 +129,14 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  * Octane, filas), chame TabsHelper::reiniciar() no início de cada uma.
  */
 
+/**
+ * Abas (tabs) em HTML com qualquer nível de aninhamento, em API encadeada ou em array.
+ *
+ * Não depende de Bootstrap nem de jQuery: o CSS e o JS saem junto, uma vez por página.
+ * O conteúdo de cada aba é HTML (não escapado) ou uma Closure que imprime/retorna HTML.
+ *
+ * @see docs/tabs-helper.html
+ */
 class TabsHelper
 {
     private static $assetsImpressos = false;
@@ -156,13 +164,29 @@ class TabsHelper
     // Montagem encadeada
     // ------------------------------------------------------------------
 
+    /**
+     * Começa um conjunto de abas.
+     *
+     * @param string $id Base dos ids no HTML; use um diferente por conjunto na página (repetido vira id__2, id__3...).
+     * @return static
+     * @example echo TabsHelper::criar('relatorio')->aba('Resumo', '<p>Texto</p>')->gerar();
+     */
     public static function criar($id = 'tabs')
     {
         return new self($id);
     }
 
-    /*
+    /**
+     * Acrescenta uma aba.
+     *
      * $conteudo: HTML ou function ($sub) { ... }, em que $sub recebe as sub-abas.
+     * Opções da aba: 'chave', 'ativa', 'visivel', 'icone', 'estilo', 'vazio', 'linha_unica'.
+     *
+     * @param string $titulo Título do botão (escapado).
+     * @param string|Closure $conteudo HTML (não escapado) ou Closure($sub) que imprime/retorna o HTML.
+     * @param array{chave?: string, ativa?: bool, visivel?: bool, icone?: string, estilo?: string|string[], vazio?: string, linha_unica?: bool} $opcoes Opções desta aba.
+     * @return static
+     * @throws InvalidArgumentException No gerar(), se o conteúdo não for texto ou houver opção desconhecida.
      */
     public function aba($titulo, $conteudo = '', array $opcoes = [])
     {
@@ -172,15 +196,23 @@ class TabsHelper
         return $this;
     }
 
-    /*
+    /**
      * Uma aba por registro (objeto, array ou valor simples).
      *
      * $linhas:   array ou Traversable; false/null/[] não geram abas.
-     * $titulo:   'GRUPO {grupo_cnv}', com {campo} do registro ({valor} para
-     *            valor simples), ou function ($linha, $indice).
+     * $titulo:   'GRUPO {grupo_cnv}', com {campo} do registro ({valor} para valor simples),
+     *            ou function ($linha, $indice).
      * $conteudo: function ($sub, $linha, $indice).
-     * $opcoes:   array igual para todas, ou function ($linha, $indice) que o
-     *            retorna. A opção `chave` aceita {campo}.
+     * $opcoes:   array igual para todas, ou function ($linha, $indice) que o retorna.
+     *            A opção `chave` aceita {campo}.
+     *
+     * @param array|Traversable|false|null $linhas Registros; vazio não gera abas.
+     * @param string|Closure $titulo Modelo com {campo} ou Closure($linha, $indice) que devolve o título.
+     * @param Closure $conteudo Closure($sub, $linha, $indice) que imprime/retorna o HTML.
+     * @param array<string, mixed>|Closure $opcoes Opções de cada aba (ver aba()) ou Closure($linha, $indice) que as devolve.
+     * @return static
+     * @throws InvalidArgumentException Se $linhas ou $opcoes tiverem tipo inválido, se a Closure de $opcoes não devolver array ou se {campo} não existir no registro.
+     * @example $t->cada($grupos, 'GRUPO {grupo_cnv}', function ($sub, $g) { echo $g->grupo_cnv; });
      */
     public function cada($linhas, $titulo, Closure $conteudo, $opcoes = [])
     {
@@ -223,6 +255,12 @@ class TabsHelper
         return $this;
     }
 
+    /**
+     * Estilo de cada nível, de fora para dentro; níveis além da lista usam o último. Padrão: 'abas'.
+     *
+     * @param string ...$estilos 'abas', 'botoes' ou um nome seu (gera a classe th-<nome>).
+     * @return static
+     */
     public function estilo(...$estilos)
     {
         $this->opcoes['estilo'] = $estilos;
@@ -230,6 +268,12 @@ class TabsHelper
         return $this;
     }
 
+    /**
+     * HTML mostrado quando não houver abas.
+     *
+     * @param string $html HTML (não escapado).
+     * @return static
+     */
     public function vazio($html)
     {
         $this->opcoes['vazio'] = (string) $html;
@@ -237,6 +281,12 @@ class TabsHelper
         return $this;
     }
 
+    /**
+     * Classes CSS extras no elemento externo.
+     *
+     * @param string $classes Classes separadas por espaço.
+     * @return static
+     */
     public function classe($classes)
     {
         $this->opcoes['classe'] = (string) $classes;
@@ -244,10 +294,13 @@ class TabsHelper
         return $this;
     }
 
-    /*
+    /**
      * true (padrão): as abas nunca passam para a linha de baixo.
-     * false: quebram de linha quando não cabem. Vale para este nível e os
-     * internos, que podem trocar com $sub->linhaUnica(...).
+     * false: quebram de linha quando não cabem. Vale para este nível e os internos,
+     * que podem trocar com $sub->linhaUnica(...).
+     *
+     * @param bool $ativar
+     * @return static
      */
     public function linhaUnica($ativar = true)
     {
@@ -256,11 +309,13 @@ class TabsHelper
         return $this;
     }
 
-    /*
-     * Guarda no navegador (sessionStorage, por aba do navegador) a aba
-     * aberta em cada nível e a reabre ao recarregar a página. Só tem efeito
-     * no nível externo. Com chave por posição, a aba lembrada muda se a
-     * lista mudar de ordem; prefira `chave` fixa.
+    /**
+     * Guarda no navegador (sessionStorage, por aba do navegador) a aba aberta em cada nível
+     * e a reabre ao recarregar a página. Só tem efeito no nível externo.
+     * Com chave por posição, a aba lembrada muda se a lista mudar de ordem; prefira `chave` fixa.
+     *
+     * @param bool $ativar
+     * @return static
      */
     public function lembrar($ativar = true)
     {
@@ -269,6 +324,12 @@ class TabsHelper
         return $this;
     }
 
+    /**
+     * Devolve o HTML das abas (não imprime; use echo). As Closures de conteúdo rodam aqui.
+     *
+     * @return string HTML, com o CSS/JS na primeira chamada da página.
+     * @throws InvalidArgumentException Se uma aba for inválida (sem 'titulo', opção desconhecida, conteúdo que não é texto).
+     */
     public function gerar()
     {
         return self::render((array) $this->abas, ['id' => $this->id] + $this->opcoes);
@@ -278,6 +339,20 @@ class TabsHelper
     // Árvore em array
     // ------------------------------------------------------------------
 
+    /**
+     * Monta as abas a partir de uma árvore em array.
+     *
+     * Cada aba aceita 'titulo', 'conteudo', 'abas' (sub-abas) e as opções de aba()
+     * ('chave', 'ativa', 'visivel', 'icone', 'estilo', 'vazio', 'linha_unica').
+     * Opções do conjunto: 'id', 'estilo', 'vazio', 'classe', 'linha_unica', 'lembrar', 'assets'
+     * (false = não imprime o CSS/JS; use assets() uma vez no layout).
+     *
+     * @param array<int, array<string, mixed>> $abas Abas; cada uma com 'titulo' em texto.
+     * @param array{id?: string, estilo?: string|string[], vazio?: string, classe?: string, linha_unica?: bool, lembrar?: bool, assets?: bool} $opcoes Opções do conjunto.
+     * @return string HTML.
+     * @throws InvalidArgumentException Se uma aba ou opção for inválida.
+     * @example echo TabsHelper::render([['titulo' => 'A', 'conteudo' => 'Texto']], ['id' => 'x']);
+     */
     public static function render(array $abas, array $opcoes = [])
     {
         $padrao = [
@@ -308,9 +383,11 @@ class TabsHelper
         return ($opcoes['assets'] ? self::assets() : '') . $html;
     }
 
-    /*
-     * CSS e JS das abas. Retorna vazio a partir da segunda chamada, então o
-     * código sai uma vez por página mesmo com vários render().
+    /**
+     * CSS e JS das abas. Retorna vazio a partir da segunda chamada, então o código sai uma vez
+     * por página mesmo com vários render().
+     *
+     * @return string Tags <style> e <script>, ou '' se já foram impressas.
      */
     public static function assets()
     {
@@ -323,9 +400,11 @@ class TabsHelper
         return "<style>\n" . self::css() . "</style>\n<script>\n" . self::js() . "</script>\n";
     }
 
-    /*
-     * Esquece os ids usados e volta a imprimir o CSS/JS. Para processos que
-     * atendem várias requisições (Octane, filas) e para testes.
+    /**
+     * Esquece os ids usados e volta a imprimir o CSS/JS. Para processos que atendem várias
+     * requisições (Octane, filas) e para testes.
+     *
+     * @return void
      */
     public static function reiniciar()
     {

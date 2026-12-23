@@ -9,7 +9,7 @@ if (!class_exists('OrmTables')) {
     require_once __DIR__ . '/OrmTables.php';
 }
 
-/*
+/**
  * Usuário, grupos e perfil num lugar só, sobre as tabelas do Joomla:
  * #__users, #__usergroups e #__user_usergroup_map.
  *
@@ -56,34 +56,42 @@ if (!class_exists('OrmTables')) {
  *   UserHelper::cooperativa();    // ['central' => '300', 'singular' => '300', 'pa' => '0', 'uf' => 'DF']
  *
  * Nada aqui devolve password, activation, otpKey, otep ou password_clear.
+ *
+ * @see docs/user-helper.html
  */
 class UserHelper
 {
+    /** @var string Tabela de usuários do Joomla. */
     const TABLE_USERS = '#__users';
 
+    /** @var string Tabela de grupos do Joomla. */
     const TABLE_GROUPS = '#__usergroups';
 
+    /** @var string Tabela que liga usuário a grupo. */
     const TABLE_MAP = '#__user_usergroup_map';
 
-    /*
-     * Campos de #__users que podem sair do helper. Lista de permitidos,
-     * nunca de proibidos: coluna nova na tabela não vaza sozinha.
-     */
+    /** @var string[] Campos de #__users que podem sair do helper (lista de permitidos: coluna nova não vaza sozinha). */
     const USER_FIELDS = ['id', 'name', 'username', 'email', 'block', 'sendEmail', 'registerDate', 'lastvisitDate', 'requireReset'];
 
+    /** @var string[] Campos que nunca saem do helper (senha, ativação, 2FA...). */
     const SENSITIVE_FIELDS = ['password', 'password_clear', 'activation', 'otpKey', 'otep', 'lastResetTime', 'resetCount', 'params'];
 
+    /** @var string Data nula do Joomla ('0000-00-00 00:00:00'). */
     const NULL_DATE = '0000-00-00 00:00:00';
 
-    // Tipos de usuário pela posição na cooperativa (userType()).
+    /** @var string Tipo de usuário pela posição na cooperativa (userType()): CCS. */
     const TYPE_CCS = 'CCS';
 
+    /** @var string Tipo de usuário: cooperativa central. */
     const TYPE_CENTRAL = 'CENTRAL';
 
+    /** @var string Tipo de usuário: sede da cooperativa singular (PA = 0). */
     const TYPE_SINGULAR = 'SINGULAR';
 
+    /** @var string Tipo de usuário: posto de atendimento. */
     const TYPE_PA = 'PA';
 
+    /** @var string Tipo de usuário: qualquer outro caso. */
     const TYPE_OUTRO = 'OUTRO';
 
     // Códigos de "singular" que identificam o CCS.
@@ -109,8 +117,12 @@ class UserHelper
      * Configuração
      * ================================================================= */
 
-    /*
-     * Apelido => id, nome ou lista de ids/nomes.
+    /**
+     * Define apelidos de grupo (apelido => id, nome ou lista de ids/nomes), para não espalhar id fixo pelo código.
+     *
+     * @param array<string, int|string|array<int, int|string>> $aliases Mapa apelido => grupo(s). Ex.: ['gerentes' => 15, 'ti' => [25, 26]].
+     * @param bool $merge true (padrão) soma aos apelidos já definidos; false substitui.
+     * @return void
      */
     public static function setGroupAliases(array $aliases, $merge = true)
     {
@@ -123,19 +135,25 @@ class UserHelper
         self::$groupAliases = $merge ? array_merge(self::$groupAliases, $normalized) : $normalized;
     }
 
+    /**
+     * Apelidos de grupo definidos (chaves normalizadas: minúsculas e sem acento).
+     *
+     * @return array<string, int|string|array<int, int|string>>
+     */
     public static function groupAliases()
     {
         return self::$groupAliases;
     }
 
-    /*
-     * Função que devolve os dados pessoais de um usuário (array ou objeto)
-     * a partir do id. Sem ela, só o usuário logado tem dados pessoais
-     * (via JFactory::getDadosPessoais()).
+    /**
+     * Define a função que devolve os dados pessoais de um usuário a partir do id.
      *
-     *   UserHelper::setDadosPessoaisResolver(function ($userId) {
-     *       return OrmTables::table('#__dados_pessoais')->findBy('user_id', $userId);
-     *   });
+     * Sem ela, só o usuário logado tem dados pessoais (via JFactory::getDadosPessoais()).
+     *
+     * @param callable(int $userId): (array<string, mixed>|object|null)|null $resolver Devolve array ou objeto; null remove.
+     * @return void
+     *
+     * @example UserHelper::setDadosPessoaisResolver(fn($id) => OrmTables::table('#__dados_pessoais')->findBy('user_id', $id));
      */
     public static function setDadosPessoaisResolver($resolver = null)
     {
@@ -144,19 +162,24 @@ class UserHelper
         self::$memo = [];
     }
 
-    /*
-     * Guarda o catálogo de grupos no CacheHelper por N segundos (0 = só
-     * na requisição). Depois de criar/renomear grupo, chame clearCache().
+    /**
+     * Guarda o catálogo de grupos no CacheHelper por N segundos (0 = só na requisição). Depois de criar/renomear grupo, chame clearCache().
+     *
+     * @param int $seconds Duração do cache em segundos.
+     * @return void
      */
     public static function setCacheSeconds($seconds)
     {
         self::$cacheSeconds = max(0, (int) $seconds);
     }
 
-    /*
-     * Conexão onde estão #__users/#__usergroups (null = a do Joomla).
-     *   DbConnectionHelper::register('portal', $config);
-     *   UserHelper::setConnection('portal');
+    /**
+     * Define a conexão onde estão #__users/#__usergroups (null = a do Joomla) e limpa o cache.
+     *
+     * @param string|null $connection Nome registrado no DbConnectionHelper, ou null.
+     * @return void
+     *
+     * @example UserHelper::setConnection('portal');
      */
     public static function setConnection($connection)
     {
@@ -164,11 +187,22 @@ class UserHelper
         self::clearCache();
     }
 
+    /**
+     * Define a categoria dos logs do helper (padrão 'user_helper').
+     *
+     * @param string $category Categoria.
+     * @return void
+     */
     public static function setLogCategory($category)
     {
         self::$logCategory = (string) $category;
     }
 
+    /**
+     * Limpa o cache de grupos e as consultas guardadas na requisição.
+     *
+     * @return void
+     */
     public static function clearCache()
     {
         self::$catalog = null;
@@ -186,9 +220,11 @@ class UserHelper
      * Usuário atual e busca de usuários
      * ================================================================= */
 
-    /*
-     * Objeto JUser do usuário logado (ou o informado, se já for JUser).
-     * Fora do Joomla, devolve a linha segura de #__users ou null.
+    /**
+     * Objeto do usuário logado (JUser), ou o informado se já for objeto. Fora do Joomla devolve a linha segura de #__users ou null.
+     *
+     * @param int|string|object|null $user null (logado), JUser/objeto, ou id/username/e-mail para buscar.
+     * @return JUser|stdClass|null
      */
     public static function current($user = null)
     {
@@ -216,9 +252,11 @@ class UserHelper
         return null;
     }
 
-    /*
-     * Id do usuário: aceita null (logado), id, username, e-mail, JUser,
-     * objeto ou array com 'id'.
+    /**
+     * ID do usuário (0 se não houver).
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return int
      */
     public static function id($user = null)
     {
@@ -245,16 +283,34 @@ class UserHelper
         return $current && isset($current->id) ? (int) $current->id : 0;
     }
 
+    /**
+     * Diz se há usuário logado (id maior que 0).
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function isLoggedIn($user = null)
     {
         return self::id($user) > 0;
     }
 
+    /**
+     * Diz se o usuário é visitante (não logado).
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function isGuest($user = null)
     {
         return !self::isLoggedIn($user);
     }
 
+    /**
+     * Diz se o usuário informado é o usuário logado.
+     *
+     * @param int|string|object|array<string, mixed> $user Usuário (ver id()).
+     * @return bool
+     */
     public static function isCurrent($user)
     {
         $id = self::id($user);
@@ -262,8 +318,11 @@ class UserHelper
         return $id > 0 && $id === self::id();
     }
 
-    /*
-     * Linha segura de #__users por id, username ou e-mail. null se não existir.
+    /**
+     * Linha segura de #__users por id, username ou e-mail (sem senha e dados sensíveis). null se não existir.
+     *
+     * @param int|string|object|array<string, mixed>|null $login Id, username, e-mail ou objeto/array com 'id'.
+     * @return stdClass Campos: id, name, username, email, block, sendEmail, registerDate, lastvisitDate, requireReset. Ou null.
      */
     public static function find($login)
     {
@@ -302,6 +361,13 @@ class UserHelper
         return $row;
     }
 
+    /**
+     * Como find(), mas lança exceção se o usuário não existir.
+     *
+     * @param int|string|object|array<string, mixed>|null $login Id, username ou e-mail.
+     * @return stdClass Campos: id, name, username, email, block, sendEmail, registerDate, lastvisitDate, requireReset.
+     * @throws RuntimeException Código 404 se não encontrar.
+     */
     public static function findOrFail($login)
     {
         $row = self::find($login);
@@ -313,6 +379,12 @@ class UserHelper
         return $row;
     }
 
+    /**
+     * Linhas seguras de vários usuários, em ordem de nome.
+     *
+     * @param int[] $ids IDs dos usuários.
+     * @return array<int, stdClass> Ver find() para os campos.
+     */
     public static function findMany(array $ids)
     {
         $ids = self::intList($ids);
@@ -326,11 +398,24 @@ class UserHelper
         return array_map([__CLASS__, 'safeRow'], $rows);
     }
 
+    /**
+     * Diz se o usuário existe.
+     *
+     * @param int|string|object|array<string, mixed>|null $login Id, username ou e-mail.
+     * @return bool
+     */
     public static function exists($login)
     {
         return self::find($login) !== null;
     }
 
+    /**
+     * Diz se o e-mail já está em uso.
+     *
+     * @param string $email E-mail.
+     * @param int|null $exceptUserId Ignora este usuário (para edição).
+     * @return bool
+     */
     public static function emailExists($email, $exceptUserId = null)
     {
         $query = self::usersTable()->where('email', trim((string) $email));
@@ -342,6 +427,13 @@ class UserHelper
         return $query->exists();
     }
 
+    /**
+     * Diz se o username já está em uso.
+     *
+     * @param string $username Username.
+     * @param int|null $exceptUserId Ignora este usuário (para edição).
+     * @return bool
+     */
     public static function usernameExists($username, $exceptUserId = null)
     {
         $query = self::usersTable()->where('username', trim((string) $username));
@@ -353,8 +445,13 @@ class UserHelper
         return $query->exists();
     }
 
-    /*
+    /**
      * Busca por nome, username ou e-mail (autocomplete, select de usuários).
+     *
+     * @param string $term Texto procurado; vazio devolve [].
+     * @param int $limit Máximo de resultados (mínimo 1).
+     * @param bool $onlyActive true (padrão) ignora bloqueados.
+     * @return array<int, stdClass> Ver find() para os campos.
      */
     public static function search($term, $limit = 20, $onlyActive = true)
     {
@@ -381,18 +478,15 @@ class UserHelper
         return array_map([__CLASS__, 'safeRow'], $query->get());
     }
 
-    /*
-     * Lista de usuários com filtros. Com 'page' devolve o array do
-     * OrmBase::paginate(); sem, devolve a lista.
+    /**
+     * Lista de usuários com filtros. Com 'page' devolve o array do OrmBase::paginate() (itens em 'itens'); sem, devolve a lista.
      *
-     *   UserHelper::users([
-     *       'group'       => 'Gerentes',   // id, nome, apelido ou lista
-     *       'descendants' => true,         // inclui subgrupos
-     *       'term'        => 'maria',
-     *       'blocked'     => false,        // true, false ou null (todos)
-     *       'order'       => 'name',
-     *       'page'        => 1, 'per_page' => 20,
-     *   ]);
+     * @param array<string, mixed> $filters Filtros: 'group' (id, nome, apelido ou lista), 'descendants' (bool, inclui subgrupos), 'term' (string),
+     *                                        'blocked' (true, false ou null = todos), 'ids' (int[]), 'order' (campo de USER_FIELDS), 'direction' ('ASC'|'DESC'),
+     *                                        'page' (int), 'per_page' (int, padrão 20), 'limit' (int).
+     * @return array<int|string, mixed> Lista de stdClass (ver find()) ou, com 'page', o resultado paginado.
+     *
+     * @example UserHelper::users(['group' => 'Gerentes', 'blocked' => false]);
      */
     public static function users(array $filters = [])
     {
@@ -442,8 +536,11 @@ class UserHelper
         return array_map([__CLASS__, 'safeRow'], $query->get());
     }
 
-    /*
-     * [id => nome] para montar <select>.
+    /**
+     * [id => nome] para montar <select>. Por padrão só usuários ativos.
+     *
+     * @param array<string, mixed> $filters Mesmos filtros de users() ('page' é ignorado).
+     * @return array<int, string>
      */
     public static function userOptions(array $filters = [])
     {
@@ -463,6 +560,12 @@ class UserHelper
      * Status da conta
      * ================================================================= */
 
+    /**
+     * Diz se a conta está bloqueada (usuário inexistente conta como bloqueado).
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function isBlocked($user = null)
     {
         $row = self::row($user);
@@ -470,11 +573,23 @@ class UserHelper
         return $row ? (int) $row->block === 1 : true;
     }
 
+    /**
+     * Diz se a conta está ativa (inverso de isBlocked()).
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function isActive($user = null)
     {
         return !self::isBlocked($user);
     }
 
+    /**
+     * Diz se o usuário precisa trocar a senha no próximo acesso.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function mustResetPassword($user = null)
     {
         $row = self::row($user);
@@ -482,6 +597,12 @@ class UserHelper
         return $row ? (int) $row->requireReset === 1 : false;
     }
 
+    /**
+     * Diz se o usuário recebe e-mails do sistema.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function receivesSystemEmails($user = null)
     {
         $row = self::row($user);
@@ -489,6 +610,12 @@ class UserHelper
         return $row ? (int) $row->sendEmail === 1 : false;
     }
 
+    /**
+     * Data de cadastro ('AAAA-MM-DD HH:MM:SS' UTC), ou null.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string|null
+     */
     public static function registeredAt($user = null)
     {
         $row = self::row($user);
@@ -496,6 +623,12 @@ class UserHelper
         return $row ? self::dateOrNull($row->registerDate) : null;
     }
 
+    /**
+     * Data do último acesso ('AAAA-MM-DD HH:MM:SS' UTC), ou null se nunca acessou.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string|null
+     */
     public static function lastVisitAt($user = null)
     {
         $row = self::row($user);
@@ -503,7 +636,12 @@ class UserHelper
         return $row ? self::dateOrNull($row->lastvisitDate) : null;
     }
 
-    // 'há 3 dias', ou 'nunca acessou'.
+    /**
+     * Último acesso em texto: 'há 3 dias', ou 'nunca acessou'.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function lastVisitRelative($user = null)
     {
         $date = self::lastVisitAt($user);
@@ -515,6 +653,12 @@ class UserHelper
         return class_exists('DateHelper') ? DateHelper::relative($date) : $date;
     }
 
+    /**
+     * Dias desde o último acesso; null se nunca acessou.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return int|null
+     */
     public static function daysSinceLastVisit($user = null)
     {
         $date = self::lastVisitAt($user);
@@ -526,6 +670,13 @@ class UserHelper
         return (int) floor((time() - strtotime($date . ' UTC')) / 86400);
     }
 
+    /**
+     * Diz se o usuário está sem acessar há pelo menos N dias (nunca acessou também conta).
+     *
+     * @param int $days Dias.
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function isInactiveFor($days, $user = null)
     {
         $since = self::daysSinceLastVisit($user);
@@ -537,9 +688,10 @@ class UserHelper
      * Catálogo de grupos (#__usergroups)
      * ================================================================= */
 
-    /*
-     * Todos os grupos: [id => {id, parent_id, lft, rgt, title, level, path}],
-     * em ordem de árvore.
+    /**
+     * Todos os grupos em ordem de árvore, indexados pelo id.
+     *
+     * @return array<int, stdClass> Cada grupo: id, parent_id, lft, rgt, title, level, path ('Public > Registered > ...').
      */
     public static function allGroups()
     {
@@ -565,9 +717,11 @@ class UserHelper
         return self::$catalog;
     }
 
-    /*
-     * Um grupo por id, nome ou apelido. null se não existir; se o nome
-     * se repetir em pais diferentes, devolve o primeiro da árvore.
+    /**
+     * Um grupo por id, nome ou apelido. null se não existir; se o nome se repetir em pais diferentes, devolve o primeiro da árvore.
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @return stdClass|null Ver allGroups().
      */
     public static function group($group)
     {
@@ -582,12 +736,23 @@ class UserHelper
         return isset($catalog[$ids[0]]) ? $catalog[$ids[0]] : null;
     }
 
+    /**
+     * Diz se o grupo existe.
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @return bool
+     */
     public static function groupExists($group)
     {
         return self::resolveGroupIds($group, false) !== [];
     }
 
-    // Id de um grupo pelo nome/apelido (0 se não existir).
+    /**
+     * Id de um grupo pelo id, nome ou apelido (0 se não existir).
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @return int
+     */
     public static function groupId($group)
     {
         $ids = self::resolveGroupIds($group);
@@ -595,15 +760,24 @@ class UserHelper
         return $ids ? $ids[0] : 0;
     }
 
-    /*
-     * Ids a partir de id, nome, apelido ou lista misturando os três.
-     * Ids inexistentes e nomes desconhecidos são descartados.
+    /**
+     * Ids a partir de id, nome, apelido ou lista misturando os três. Ids inexistentes e nomes desconhecidos são descartados.
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @return int[]
      */
     public static function groupIds($groups)
     {
         return self::resolveGroupIds($groups);
     }
 
+    /**
+     * Nome (title) do grupo pelo id.
+     *
+     * @param int $groupId Id do grupo.
+     * @param string $default Valor se não existir.
+     * @return string
+     */
     public static function groupTitle($groupId, $default = '')
     {
         $catalog = self::allGroups();
@@ -612,7 +786,12 @@ class UserHelper
         return isset($catalog[$groupId]) ? $catalog[$groupId]->title : $default;
     }
 
-    // [id => nome] dos ids informados (ids inexistentes ficam de fora).
+    /**
+     * [id => nome] dos ids informados (ids inexistentes ficam de fora).
+     *
+     * @param int[] $groupIds Ids dos grupos.
+     * @return array<int, string>
+     */
     public static function groupTitles(array $groupIds)
     {
         $catalog = self::allGroups();
@@ -627,7 +806,13 @@ class UserHelper
         return $titles;
     }
 
-    // 'Public > Registered > Gerentes'.
+    /**
+     * Caminho do grupo na árvore: 'Public > Registered > Gerentes'. '' se não existir.
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @param string $separator Separador entre os níveis.
+     * @return string
+     */
     public static function groupPath($group, $separator = ' > ')
     {
         $node = self::group($group);
@@ -641,6 +826,12 @@ class UserHelper
         }, array_merge(self::groupAncestors($node->id), [$node])));
     }
 
+    /**
+     * Grupo pai.
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @return stdClass|null Ver allGroups(); null se não houver.
+     */
     public static function groupParent($group)
     {
         $node = self::group($group);
@@ -649,7 +840,12 @@ class UserHelper
         return $node && isset($catalog[(int) $node->parent_id]) ? $catalog[(int) $node->parent_id] : null;
     }
 
-    // Grupos acima, do topo até o pai imediato.
+    /**
+     * Grupos acima, do topo até o pai imediato.
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @return array<int, stdClass> Ver allGroups().
+     */
     public static function groupAncestors($group)
     {
         $node = self::group($group);
@@ -669,7 +865,12 @@ class UserHelper
         return $ancestors;
     }
 
-    // Filhos diretos.
+    /**
+     * Filhos diretos do grupo.
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @return array<int, stdClass> Ver allGroups().
+     */
     public static function groupChildren($group)
     {
         $node = self::group($group);
@@ -683,7 +884,13 @@ class UserHelper
         }));
     }
 
-    // Todos os grupos abaixo (filhos, netos...).
+    /**
+     * Todos os grupos abaixo (filhos, netos...).
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @param bool $includeSelf true inclui o próprio grupo.
+     * @return array<int, stdClass> Ver allGroups().
+     */
     public static function groupDescendants($group, $includeSelf = false)
     {
         $node = self::group($group);
@@ -701,6 +908,13 @@ class UserHelper
         }));
     }
 
+    /**
+     * Diz se o grupo está abaixo do outro na árvore (em qualquer nível).
+     *
+     * @param int|string $group Grupo filho (id, nome ou apelido).
+     * @param int|string $parent Grupo pai (id, nome ou apelido).
+     * @return bool
+     */
     public static function isGroupChildOf($group, $parent)
     {
         $node = self::group($group);
@@ -709,8 +923,11 @@ class UserHelper
         return $node && $parentNode && $node->lft > $parentNode->lft && $node->rgt < $parentNode->rgt;
     }
 
-    /*
-     * Árvore aninhada: [{id, title, level, children: [...]}, ...].
+    /**
+     * Árvore aninhada de grupos.
+     *
+     * @param int|string|null $rootGroup Grupo raiz; null devolve a árvore toda.
+     * @return array<int, stdClass> Nós: id, parent_id, title, level, path e children (nós filhos).
      */
     public static function groupTree($rootGroup = null)
     {
@@ -747,8 +964,12 @@ class UserHelper
         return $roots;
     }
 
-    /*
-     * [id => '— — Gerentes'] para <select>, já em ordem de árvore.
+    /**
+     * [id => '— — Gerentes'] para <select>, já em ordem de árvore e com recuo por nível.
+     *
+     * @param string $indent Texto repetido por nível.
+     * @param int|string|null $rootGroup Grupo raiz (inclusive); null mostra todos.
+     * @return array<int, string>
      */
     public static function groupOptions($indent = '— ', $rootGroup = null)
     {
@@ -767,9 +988,12 @@ class UserHelper
      * Grupos do usuário
      * ================================================================= */
 
-    /*
-     * Ids dos grupos do usuário. $inherited = true inclui os grupos pai
-     * (regra do ACL do Joomla).
+    /**
+     * Ids dos grupos do usuário.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @param bool $inherited true (padrão) inclui os grupos pai, como no ACL do Joomla.
+     * @return int[]
      */
     public static function userGroupIds($user = null, $inherited = true)
     {
@@ -793,21 +1017,35 @@ class UserHelper
         return self::$memo[$key] = $ids;
     }
 
-    // [id => nome] dos grupos do usuário.
+    /**
+     * [id => nome] dos grupos do usuário.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @param bool $inherited true (padrão) inclui os grupos pai.
+     * @return array<int, string>
+     */
     public static function groups($user = null, $inherited = true)
     {
         return self::groupTitles(self::userGroupIds($user, $inherited));
     }
 
-    // ['Gerentes', 'TI', ...]
+    /**
+     * Nomes dos grupos do usuário: ['Gerentes', 'TI'].
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @param bool $inherited true (padrão) inclui os grupos pai.
+     * @return string[]
+     */
     public static function groupNames($user = null, $inherited = true)
     {
         return array_values(self::groups($user, $inherited));
     }
 
-    /*
-     * Lista detalhada: [{id, title, path, level, direct}] — direct indica
-     * se o usuário foi colocado no grupo ou só herda dele.
+    /**
+     * Grupos do usuário em ordem de árvore, indicando se foi colocado neles ou só herda.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return array<int, stdClass> Cada item: id, title, path, level, direct (bool).
      */
     public static function groupsDetailed($user = null)
     {
@@ -836,34 +1074,62 @@ class UserHelper
         return $list;
     }
 
-    /*
-     * O usuário pertence ao grupo? $group: id, nome, apelido ou lista
-     * (lista = qualquer um deles). Com herança.
+    /**
+     * Diz se o usuário pertence ao grupo, com herança (lista = qualquer um deles). Nome inexistente nunca libera acesso.
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     *
+     * @example UserHelper::inGroup('Gerentes');
      */
     public static function inGroup($group, $user = null)
     {
         return self::matchesAny($group, self::userGroupIds($user, true));
     }
 
-    // Só os grupos em que o usuário foi colocado, sem herança.
+    /**
+     * Como inGroup(), mas só os grupos em que o usuário foi colocado, sem herança.
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function inGroupDirect($group, $user = null)
     {
         return self::matchesAny($group, self::userGroupIds($user, false));
     }
 
+    /**
+     * Inverso de inGroup().
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function notInGroup($group, $user = null)
     {
         return !self::inGroup($group, $user);
     }
 
+    /**
+     * Diz se o usuário pertence a pelo menos um dos grupos.
+     *
+     * @param array<int|string, mixed> $groups Lista de grupos (id, nome ou apelido).
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function inAnyGroup(array $groups, $user = null)
     {
         return self::matchesAny($groups, self::userGroupIds($user, true));
     }
 
-    /*
-     * Precisa estar em todos. Cada item da lista é avaliado sozinho:
-     * apelido com vários grupos conta como "qualquer um deles".
+    /**
+     * Diz se o usuário pertence a todos os grupos. Cada item é avaliado sozinho: apelido com vários grupos conta como "qualquer um deles". Lista vazia devolve false.
+     *
+     * @param array<int|string, mixed> $groups Lista de grupos (id, nome ou apelido).
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
      */
     public static function inAllGroups(array $groups, $user = null)
     {
@@ -882,7 +1148,13 @@ class UserHelper
         return true;
     }
 
-    // Membro do grupo ou de qualquer subgrupo dele.
+    /**
+     * Diz se o usuário é membro do grupo ou de qualquer subgrupo dele.
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function inGroupOrDescendants($group, $user = null)
     {
         $ids = self::expandDescendants(self::resolveGroupIds($group));
@@ -890,7 +1162,13 @@ class UserHelper
         return (bool) array_intersect($ids, self::userGroupIds($user, false));
     }
 
-    // Quais dos grupos informados o usuário tem: ['Gerentes' => true, 'TI' => false].
+    /**
+     * Quais dos grupos informados o usuário tem: ['Gerentes' => true, 'TI' => false].
+     *
+     * @param array<int|string, mixed> $groups Lista de grupos, ou rótulo => grupo.
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return array<string, bool>
+     */
     public static function groupMatrix(array $groups, $user = null)
     {
         $userGroups = self::userGroupIds($user, true);
@@ -904,9 +1182,14 @@ class UserHelper
         return $matrix;
     }
 
-    /*
-     * Executa $then se o usuário estiver no grupo; senão $else (opcional).
-     * Devolve o retorno do callback executado (ou null).
+    /**
+     * Executa $then se o usuário estiver no grupo; senão $else (opcional). Devolve o retorno do callback executado (ou null).
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @param callable(mixed $user): mixed $then Executado se estiver no grupo; recebe o usuário.
+     * @param callable(mixed $user): mixed|null $else Executado se não estiver.
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return mixed
      */
     public static function whenInGroup($group, callable $then, $else = null, $user = null)
     {
@@ -919,13 +1202,15 @@ class UserHelper
         return $else ? $else(self::current($user)) : null;
     }
 
-    /*
-     * Valor por grupo, o primeiro que bater:
+    /**
+     * Valor do primeiro grupo do mapa em que o usuário estiver (valores Closure são executados).
      *
-     *   $limite = UserHelper::valueByGroup([
-     *       'Diretoria' => 100000,
-     *       'Gerentes'  => 20000,
-     *   ], 1000);
+     * @param array<int|string, mixed> $map Mapa grupo => valor, em ordem de prioridade.
+     * @param mixed $default Valor se nenhum bater (Closure é executada).
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return mixed
+     *
+     * @example UserHelper::valueByGroup(['Diretoria' => 100000, 'Gerentes' => 20000], 1000);
      */
     public static function valueByGroup(array $map, $default = null, $user = null)
     {
@@ -940,10 +1225,15 @@ class UserHelper
         return $default instanceof Closure ? $default() : $default;
     }
 
-    /*
-     * Barra quem não está em nenhum dos grupos. Usa o fluxo do
-     * PermissionHelper (log, auditoria, JSON ou redirect); sem ele,
-     * lança RuntimeException 403.
+    /**
+     * Barra quem não está em nenhum dos grupos. Usa o fluxo do PermissionHelper (log, auditoria, JSON ou redirect); sem ele lança RuntimeException 403.
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @param string $message Mensagem da negação.
+     * @param string|null $redirect URL de redirecionamento ao negar (ver PermissionHelper).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria.
+     * @return mixed true se permitido; com o PermissionHelper, o retorno dele (false se negou).
+     * @throws RuntimeException Código 403, sem o PermissionHelper.
      */
     public static function requireGroup($groups, $message = 'Você não possui permissão para esta operação.', $redirect = null, array $context = [])
     {
@@ -964,6 +1254,16 @@ class UserHelper
         return true;
     }
 
+    /**
+     * Barra quem não está em todos os grupos (como requireGroup()).
+     *
+     * @param array<int|string, mixed> $groups Lista de grupos.
+     * @param string $message Mensagem da negação.
+     * @param string|null $redirect URL de redirecionamento ao negar (ver PermissionHelper).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria.
+     * @return mixed Ver requireGroup().
+     * @throws RuntimeException Código 403, sem o PermissionHelper.
+     */
     public static function requireAllGroups(array $groups, $message = 'Você não possui todas as permissões necessárias para esta operação.', $redirect = null, array $context = [])
     {
         $context = array_merge(['required_groups' => $groups, 'mode' => 'all'], $context);
@@ -987,11 +1287,12 @@ class UserHelper
      * Membros de um grupo
      * ================================================================= */
 
-    /*
-     * Usuários do grupo (sem dados sensíveis). Opções:
-     *   'descendants' => true   inclui membros dos subgrupos
-     *   'blocked'     => false  (padrão) só ativos; true só bloqueados; null todos
-     *   'limit'       => 0
+    /**
+     * Usuários do grupo (sem dados sensíveis).
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @param array<string, mixed> $options Opções: 'descendants' (bool, inclui subgrupos), 'blocked' (false = só ativos (padrão), true = só bloqueados, null = todos), 'limit' (int), 'page' e 'per_page' (int).
+     * @return array<int|string, mixed> Lista de stdClass (ver find()) ou, com 'page', o resultado paginado.
      */
     public static function usersInGroup($group, array $options = [])
     {
@@ -1013,6 +1314,14 @@ class UserHelper
         return self::users($filters);
     }
 
+    /**
+     * Ids dos usuários do grupo.
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @param bool $descendants true inclui membros dos subgrupos.
+     * @param bool $onlyActive true (padrão) ignora bloqueados.
+     * @return int[]
+     */
     public static function userIdsInGroup($group, $descendants = false, $onlyActive = true)
     {
         return array_map(function ($user) {
@@ -1020,6 +1329,14 @@ class UserHelper
         }, self::usersInGroup($group, ['descendants' => $descendants, 'blocked' => $onlyActive ? false : null]));
     }
 
+    /**
+     * Quantidade de usuários do grupo.
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @param bool $descendants true inclui membros dos subgrupos.
+     * @param bool $onlyActive true (padrão) ignora bloqueados.
+     * @return int
+     */
     public static function countUsersInGroup($group, $descendants = false, $onlyActive = true)
     {
         $groupIds = self::resolveGroupIds($group);
@@ -1043,7 +1360,13 @@ class UserHelper
         return $query->count();
     }
 
-    // [user_id => email] dos membros ativos (para disparos de e-mail).
+    /**
+     * [user_id => e-mail] dos membros ativos com e-mail válido (para disparos de e-mail).
+     *
+     * @param int|string|array<int|string, mixed> $group Grupo: id, nome (title), apelido, ou lista misturando os três.
+     * @param bool $descendants true inclui membros dos subgrupos.
+     * @return array<int, string>
+     */
     public static function emailsInGroup($group, $descendants = false)
     {
         $emails = [];
@@ -1057,7 +1380,12 @@ class UserHelper
         return $emails;
     }
 
-    // [group_id => total de membros ativos] de todos os grupos (dashboard).
+    /**
+     * [group_id => total de membros] de todos os grupos (dashboard).
+     *
+     * @param bool $onlyActive true (padrão) conta só usuários ativos.
+     * @return array<int, int>
+     */
     public static function groupMemberCounts($onlyActive = true)
     {
         $sql = 'SELECT m.group_id, COUNT(DISTINCT m.user_id) AS total'
@@ -1079,9 +1407,13 @@ class UserHelper
      * Alterar grupos (escreve em #__user_usergroup_map)
      * ================================================================= */
 
-    /*
-     * Coloca o usuário nos grupos. Devolve os ids efetivamente adicionados.
-     * Usa o JUserHelper quando existe (mantém a sessão do Joomla em dia).
+    /**
+     * Coloca o usuário nos grupos. Usa o JUserHelper quando existe (mantém a sessão do Joomla em dia) e registra auditoria.
+     *
+     * @param int|string|object|array<string, mixed> $user Usuário (ver id()); precisa existir.
+     * @param int|string|array<int|string, mixed> $groups Grupos (id, nome, apelido ou lista); nome desconhecido lança exceção.
+     * @return int[] Ids efetivamente adicionados.
+     * @throws InvalidArgumentException Se o usuário ou algum grupo não existir.
      */
     public static function addToGroup($user, $groups)
     {
@@ -1106,7 +1438,15 @@ class UserHelper
         return array_values($added);
     }
 
-    // Tira o usuário dos grupos. Devolve os ids removidos.
+    /**
+     * Tira o usuário dos grupos em que foi colocado. Não deixa o usuário sem nenhum grupo.
+     *
+     * @param int|string|object|array<string, mixed> $user Usuário (ver id()); precisa existir.
+     * @param int|string|array<int|string, mixed> $groups Grupos (id, nome, apelido ou lista).
+     * @return int[] Ids removidos.
+     * @throws LogicException Se o usuário ficaria sem nenhum grupo.
+     * @throws InvalidArgumentException Se o usuário ou algum grupo não existir.
+     */
     public static function removeFromGroup($user, $groups)
     {
         $userId = self::requireUserId($user);
@@ -1132,9 +1472,14 @@ class UserHelper
         return $removed;
     }
 
-    /*
+    /**
      * Deixa o usuário exatamente nos grupos informados.
-     * Devolve ['added' => [...], 'removed' => [...]].
+     *
+     * @param int|string|object|array<string, mixed> $user Usuário (ver id()); precisa existir.
+     * @param int|string|array<int|string, mixed> $groups Grupos finais (ao menos um).
+     * @return array{added: int[], removed: int[]}
+     * @throws LogicException Se nenhum grupo for informado.
+     * @throws InvalidArgumentException Se o usuário ou algum grupo não existir.
      */
     public static function syncGroups($user, $groups)
     {
@@ -1157,9 +1502,11 @@ class UserHelper
      * Perfil e dados pessoais
      * ================================================================= */
 
-    /*
-     * Dados pessoais (sexo, data_nascimento, cpf, central, singular,
-     * estado, pa...) como array. [] quando não houver.
+    /**
+     * Dados pessoais (sexo, data_nascimento, cpf, central, singular, estado, pa...) sem campos sensíveis. [] quando não houver.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return array<string, mixed>
      */
     public static function dadosPessoais($user = null)
     {
@@ -1196,7 +1543,14 @@ class UserHelper
         return self::$memo[$key] = $data;
     }
 
-    // Um campo do perfil (#__users + dados pessoais).
+    /**
+     * Um campo do perfil: dados pessoais primeiro, depois #__users. Campos sensíveis devolvem $default.
+     *
+     * @param string $field Nome do campo. Ex.: 'cpf', 'email'.
+     * @param mixed $default Valor se vazio ou inexistente.
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return mixed
+     */
     public static function get($field, $default = null, $user = null)
     {
         if (in_array($field, self::SENSITIVE_FIELDS, true)) {
@@ -1214,17 +1568,34 @@ class UserHelper
         return $row && isset($row->$field) ? $row->$field : $default;
     }
 
+    /**
+     * Nome do usuário como está cadastrado.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function name($user = null)
     {
         return (string) self::get('name', '', $user);
     }
 
-    // 'MARIA DA SILVA SOUZA' -> 'Maria da Silva Souza'.
+    /**
+     * Nome formatado: 'MARIA DA SILVA SOUZA' vira 'Maria da Silva Souza'.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function displayName($user = null)
     {
         return self::formatName(self::name($user));
     }
 
+    /**
+     * Primeiro nome.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function firstName($user = null)
     {
         $parts = preg_split('/\s+/u', trim(self::displayName($user)));
@@ -1232,6 +1603,12 @@ class UserHelper
         return $parts && $parts[0] !== '' ? $parts[0] : '';
     }
 
+    /**
+     * Último nome ('' se o nome tiver uma palavra só).
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function lastName($user = null)
     {
         $parts = preg_split('/\s+/u', trim(self::displayName($user)));
@@ -1239,7 +1616,12 @@ class UserHelper
         return count($parts) > 1 ? end($parts) : '';
     }
 
-    // 'Maria Souza' — primeiro e último nome.
+    /**
+     * Primeiro e último nome: 'Maria Souza'.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function shortName($user = null)
     {
         $last = self::lastName($user);
@@ -1247,6 +1629,13 @@ class UserHelper
         return trim(self::firstName($user) . ($last !== '' ? ' ' . $last : ''));
     }
 
+    /**
+     * Iniciais do nome (ignora da, de, do, das, dos, e).
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @param int $max Máximo de letras (padrão 2).
+     * @return string
+     */
     public static function initials($user = null, $max = 2)
     {
         $words = array_values(array_filter(preg_split('/\s+/u', trim(self::name($user))), function ($word) {
@@ -1266,16 +1655,34 @@ class UserHelper
         }, $picked)));
     }
 
+    /**
+     * Username.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function username($user = null)
     {
         return (string) self::get('username', '', $user);
     }
 
+    /**
+     * E-mail.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function email($user = null)
     {
         return (string) self::get('email', '', $user);
     }
 
+    /**
+     * Domínio do e-mail em minúsculas ('' se não houver).
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function emailDomain($user = null)
     {
         $email = self::email($user);
@@ -1284,6 +1691,13 @@ class UserHelper
         return $at === false ? '' : strtolower(substr($email, $at + 1));
     }
 
+    /**
+     * CPF do usuário (dados pessoais), preenchido com zeros até 11 dígitos; '' se não houver.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @param bool $formatted true (padrão) devolve '123.456.789-09'; false só dígitos.
+     * @return string
+     */
     public static function cpf($user = null, $formatted = true)
     {
         $cpf = preg_replace('/\D+/', '', (string) self::get('cpf', '', $user));
@@ -1297,17 +1711,34 @@ class UserHelper
         return $formatted ? preg_replace('/^(\d{3})(\d{3})(\d{3})(\d{2})$/', '$1.$2.$3-$4', $cpf) : $cpf;
     }
 
+    /**
+     * CPF mascarado (LGPD): '***.456.789-**'.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function cpfMasked($user = null)
     {
         return self::maskCpf(self::cpf($user, false));
     }
 
+    /**
+     * E-mail mascarado (LGPD): 'ma*********@dominio.com'.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function emailMasked($user = null)
     {
         return self::maskEmail(self::email($user));
     }
 
-    // 'M', 'F' ou ''.
+    /**
+     * Sexo: 'M', 'F' ou ''.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function gender($user = null)
     {
         $value = strtoupper(substr(trim((string) self::get('sexo', '', $user)), 0, 1));
@@ -1315,6 +1746,12 @@ class UserHelper
         return in_array($value, ['M', 'F'], true) ? $value : '';
     }
 
+    /**
+     * Sexo por extenso: 'Masculino', 'Feminino' ou 'Não informado'.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function genderLabel($user = null)
     {
         $labels = ['M' => 'Masculino', 'F' => 'Feminino'];
@@ -1323,7 +1760,15 @@ class UserHelper
         return isset($labels[$gender]) ? $labels[$gender] : 'Não informado';
     }
 
-    // Saudação concordando com o sexo: 'Bem-vindo' / 'Bem-vinda'.
+    /**
+     * Saudação concordando com o sexo: 'Bem-vindo, Maria' / 'Bem-vinda, Maria'.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @param string $male Palavra para sexo masculino.
+     * @param string $female Palavra para sexo feminino.
+     * @param string $neutral Palavra se não houver sexo informado.
+     * @return string
+     */
     public static function greeting($user = null, $male = 'Bem-vindo', $female = 'Bem-vinda', $neutral = 'Boas-vindas')
     {
         $gender = self::gender($user);
@@ -1332,7 +1777,12 @@ class UserHelper
         return $word . ', ' . self::firstName($user);
     }
 
-    // 'Bom dia', 'Boa tarde', 'Boa noite' no fuso do usuário.
+    /**
+     * Saudação pelo horário no fuso do usuário: 'Bom dia, Maria', 'Boa tarde...', 'Boa noite...'.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function timeGreeting($user = null)
     {
         try {
@@ -1348,6 +1798,12 @@ class UserHelper
         return $name !== '' ? $word . ', ' . $name : $word;
     }
 
+    /**
+     * Data de nascimento ('AAAA-MM-DD'), ou null.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string|null
+     */
     public static function birthDate($user = null)
     {
         $date = trim((string) self::get('data_nascimento', '', $user));
@@ -1355,6 +1811,12 @@ class UserHelper
         return preg_match('/^\d{4}-\d{2}-\d{2}/', $date) && strpos($date, '0000') !== 0 ? substr($date, 0, 10) : null;
     }
 
+    /**
+     * Idade em anos, ou null.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return int|null
+     */
     public static function age($user = null)
     {
         $birth = self::birthDate($user);
@@ -1366,6 +1828,12 @@ class UserHelper
         return (int) (new DateTime($birth))->diff(new DateTime('today'))->y;
     }
 
+    /**
+     * Diz se hoje é o aniversário do usuário.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function isBirthdayToday($user = null)
     {
         $birth = self::birthDate($user);
@@ -1373,6 +1841,13 @@ class UserHelper
         return $birth !== null && substr($birth, 5) === date('m-d');
     }
 
+    /**
+     * Diz se o aniversário é no mês.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @param int|null $month Mês de 1 a 12; null usa o mês atual.
+     * @return bool
+     */
     public static function isBirthdayMonth($user = null, $month = null)
     {
         $birth = self::birthDate($user);
@@ -1381,7 +1856,12 @@ class UserHelper
         return $birth !== null && (int) substr($birth, 5, 2) === $month;
     }
 
-    // Dias até o próximo aniversário (0 = hoje).
+    /**
+     * Dias até o próximo aniversário (0 = hoje); null sem data de nascimento. 29/02 em ano não bissexto vale 01/03.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return int|null
+     */
     public static function daysUntilBirthday($user = null)
     {
         $birth = self::birthDate($user);
@@ -1407,6 +1887,12 @@ class UserHelper
 
     /* ---- Cooperativa (central / singular / PA / UF) ----------------- */
 
+    /**
+     * Dados da cooperativa do usuário (nulos quando vazios).
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return array{central: string|null, singular: string|null, pa: string|null, uf: string|null}
+     */
     public static function cooperativa($user = null)
     {
         return [
@@ -1417,21 +1903,45 @@ class UserHelper
         ];
     }
 
+    /**
+     * Código da central, ou null.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string|null
+     */
     public static function central($user = null)
     {
         return self::cooperativa($user)['central'];
     }
 
+    /**
+     * Código da singular, ou null.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string|null
+     */
     public static function singular($user = null)
     {
         return self::cooperativa($user)['singular'];
     }
 
+    /**
+     * Código do PA, ou null.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string|null
+     */
     public static function pa($user = null)
     {
         return self::cooperativa($user)['pa'];
     }
 
+    /**
+     * UF em maiúsculas, ou null.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string|null
+     */
     public static function uf($user = null)
     {
         $uf = self::cooperativa($user)['uf'];
@@ -1439,22 +1949,51 @@ class UserHelper
         return $uf === null ? null : strtoupper($uf);
     }
 
-    // Aceita código ou lista: inSingular([300, 3001]).
+    /**
+     * Diz se a central do usuário é um dos códigos.
+     *
+     * @param int|string|array<int, int|string> $codes Código ou lista de códigos (zeros à esquerda são ignorados).
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function inCentral($codes, $user = null)
     {
         return self::codeIn(self::central($user), $codes);
     }
 
+    /**
+     * Diz se a singular do usuário é um dos códigos.
+     *
+     * @param int|string|array<int, int|string> $codes Código ou lista de códigos (zeros à esquerda são ignorados).
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     *
+     * @example UserHelper::inSingular([300, 3001]);
+     */
     public static function inSingular($codes, $user = null)
     {
         return self::codeIn(self::singular($user), $codes);
     }
 
+    /**
+     * Diz se o PA do usuário é um dos códigos.
+     *
+     * @param int|string|array<int, int|string> $codes Código ou lista de códigos (zeros à esquerda são ignorados).
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function inPa($codes, $user = null)
     {
         return self::codeIn(self::pa($user), $codes);
     }
 
+    /**
+     * Diz se a UF do usuário é uma das informadas.
+     *
+     * @param string|string[] $ufs UF ou lista de UFs.
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function inUf($ufs, $user = null)
     {
         $uf = self::uf($user);
@@ -1464,31 +2003,36 @@ class UserHelper
 
     /* ---- Tipo do usuário (CCS / CENTRAL / SINGULAR / PA) ------------ */
 
-    /*
-     * Troca a lista de códigos que identificam o CCS.
-     *   UserHelper::setCcsCodes([6004, 300, 1, 9805, 310, 382, 9986, 309]);
+    /**
+     * Troca a lista de códigos de singular que identificam o CCS.
+     *
+     * @param int[] $codes Códigos.
+     * @return void
      */
     public static function setCcsCodes(array $codes)
     {
         self::$ccsCodes = array_values(array_unique(array_map('intval', $codes)));
     }
 
+    /**
+     * Códigos de singular que identificam o CCS.
+     *
+     * @return int[]
+     */
     public static function ccsCodes()
     {
         return self::$ccsCodes;
     }
 
-    /*
-     * Tipo do usuário pelo código da singular e do PA:
-     *
-     *   singular na lista do CCS        -> 'CCS'
-     *   singular entre 1001 e 2999      -> 'CENTRAL'
-     *   singular acima de 3000, PA > 0  -> 'PA'
-     *   singular acima de 3000, PA = 0  -> 'SINGULAR'
-     *   qualquer outro caso             -> 'OUTRO'
+    /**
+     * Tipo do usuário pela singular e pelo PA: CCS (singular na lista do CCS), CENTRAL (1001 a 2999), PA (acima de 3000 com PA > 0), SINGULAR (acima de 3000 com PA = 0), OUTRO.
      *
      * Sem dados pessoais (visitante, cadastro incompleto) dá 'OUTRO'.
-     * Use as constantes: UserHelper::userType() === UserHelper::TYPE_PA.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string Uma das constantes TYPE_*.
+     *
+     * @example UserHelper::userType() === UserHelper::TYPE_PA;
      */
     public static function userType($user = null)
     {
@@ -1511,7 +2055,12 @@ class UserHelper
         return self::TYPE_OUTRO;
     }
 
-    // 'CCS' -> 'Centro Cooperativo Sicoob', 'PA' -> 'Posto de Atendimento'...
+    /**
+     * Tipo por extenso: 'Centro Cooperativo Sicoob', 'Cooperativa Central', 'Cooperativa Singular', 'Posto de Atendimento' ou 'Outro'.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function userTypeLabel($user = null)
     {
         $labels = [
@@ -1525,36 +2074,73 @@ class UserHelper
         return $labels[self::userType($user)];
     }
 
-    // O usuário é de algum desses tipos? isType(['CCS', 'CENTRAL']).
+    /**
+     * Diz se o usuário é de algum dos tipos.
+     *
+     * @param string|string[] $types Tipo ou lista (constantes TYPE_*). Ex.: ['CCS', 'CENTRAL'].
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function isType($types, $user = null)
     {
         return in_array(self::userType($user), array_map('strtoupper', (array) $types), true);
     }
 
+    /**
+     * Diz se o usuário é do CCS.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function isCcs($user = null)
     {
         return self::userType($user) === self::TYPE_CCS;
     }
 
+    /**
+     * Diz se o usuário é de uma cooperativa central.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function isCentral($user = null)
     {
         return self::userType($user) === self::TYPE_CENTRAL;
     }
 
-    // Só quem está na sede da singular (PA = 0). Para incluir os PAs: isType(['SINGULAR', 'PA']).
+    /**
+     * Diz se o usuário está na sede da singular (PA = 0). Para incluir os PAs: isType(['SINGULAR', 'PA']).
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function isSingular($user = null)
     {
         return self::userType($user) === self::TYPE_SINGULAR;
     }
 
+    /**
+     * Diz se o usuário é de um posto de atendimento.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return bool
+     */
     public static function isPa($user = null)
     {
         return self::userType($user) === self::TYPE_PA;
     }
 
-    /*
-     * Barra quem não é de um dos tipos, no mesmo fluxo do requireGroup().
-     *   UserHelper::requireType(['CCS', 'CENTRAL']);
+    /**
+     * Barra quem não é de um dos tipos, no mesmo fluxo de requireGroup().
+     *
+     * @param string|string[] $types Tipo ou lista (constantes TYPE_*).
+     * @param string $message Mensagem da negação.
+     * @param string|null $redirect URL de redirecionamento ao negar (ver PermissionHelper).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria.
+     * @return mixed Ver requireGroup().
+     *
+     * @example UserHelper::requireType(['CCS', 'CENTRAL']);
+     * @throws RuntimeException Código 403, sem o PermissionHelper.
      */
     public static function requireType($types, $message = 'Você não possui permissão para esta operação.', $redirect = null, array $context = [])
     {
@@ -1575,10 +2161,11 @@ class UserHelper
         return true;
     }
 
-    /*
-     * Tipo e códigos juntos, no formato do verificarTipoUsuario():
-     * ['ROLE' => 'PA', 'ROLE_LABEL' => 'Posto de Atendimento',
-     *  'CENTRAL' => 300, 'SINGULAR' => 3001, 'PA' => 2, 'NOME' => '...'].
+    /**
+     * Tipo e códigos juntos, no formato do verificarTipoUsuario().
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return array{ROLE: string, ROLE_LABEL: string, CENTRAL: int, SINGULAR: int, PA: int, NOME: string}
      */
     public static function userTypeInfo($user = null)
     {
@@ -1594,14 +2181,17 @@ class UserHelper
         ];
     }
 
-    /*
-     * Limita a consulta aos dados da cooperativa do usuário:
+    /**
+     * Limita a consulta aos dados da cooperativa do usuário. Só aplica as chaves informadas; se o usuário não tiver o código, a consulta não devolve nada (fail closed).
      *
-     *   UserHelper::scopeQuery($orm, ['singular' => 'p.cod_singular', 'pa' => 'p.cod_pa']);
+     * @param OrmBase $query Consulta a restringir.
+     * @param array<string, string> $columns Mapa chave => coluna. Chaves: 'central', 'singular', 'pa', 'uf'. Ex.: ['singular' => 'p.cod_singular'].
+     * @param array<int, int|string> $bypassGroups Grupos que veem tudo. Ex.: ['Diretoria', 'TI'].
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return OrmBase A mesma consulta, restringida.
      *
-     * Só aplica as chaves informadas. Se o usuário não tiver o código,
-     * a consulta não devolve nada (fail closed). Use $bypassGroups para
-     * liberar quem pode ver tudo: ['Diretoria', 'TI'].
+     * @example UserHelper::scopeQuery($orm, ['singular' => 'p.cod_singular', 'pa' => 'p.cod_pa']);
+     * @throws InvalidArgumentException Se uma chave de $columns for inválida.
      */
     public static function scopeQuery($query, array $columns, array $bypassGroups = [], $user = null)
     {
@@ -1630,6 +2220,12 @@ class UserHelper
 
     /* ---- Preferências (#__users.params) ----------------------------- */
 
+    /**
+     * Preferências do usuário (#__users.params, JSON decodificado). [] se não houver.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return array<string, mixed>
+     */
     public static function params($user = null)
     {
         $userId = self::id($user);
@@ -1650,6 +2246,14 @@ class UserHelper
         return self::$memo[$key] = is_array($params) ? $params : [];
     }
 
+    /**
+     * Uma preferência do usuário.
+     *
+     * @param string $name Nome da preferência.
+     * @param mixed $default Valor se vazia ou inexistente.
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return mixed
+     */
     public static function param($name, $default = null, $user = null)
     {
         $params = self::params($user);
@@ -1657,6 +2261,12 @@ class UserHelper
         return isset($params[$name]) && $params[$name] !== '' ? $params[$name] : $default;
     }
 
+    /**
+     * Fuso do usuário (preferência, depois o do Joomla); 'America/Sao_Paulo' se inválido.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function timezone($user = null)
     {
         $timezone = self::param('timezone', null, $user);
@@ -1671,6 +2281,12 @@ class UserHelper
         return $timezone && in_array($timezone, timezone_identifiers_list(), true) ? $timezone : 'America/Sao_Paulo';
     }
 
+    /**
+     * Idioma do usuário (padrão 'pt-BR').
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return string
+     */
     public static function language($user = null)
     {
         return self::param('language', 'pt-BR', $user) ?: 'pt-BR';
@@ -1680,12 +2296,14 @@ class UserHelper
      * Saídas prontas
      * ================================================================= */
 
-    /*
-     * Perfil seguro, mesclando #__users com os dados pessoais.
-     * Opções:
-     *   'groups'    => true   inclui grupos com nome
-     *   'sensitive' => false  true devolve CPF e e-mail sem máscara
-     *   'fields'    => []     restringe às chaves informadas
+    /**
+     * Perfil seguro, mesclando #__users com os dados pessoais. CPF e e-mail saem mascarados, salvo 'sensitive'.
+     *
+     * Chaves: id, nome, nome_curto, primeiro_nome, iniciais, username, email, cpf, sexo, data_nascimento, idade, aniversario_hoje, cooperativa, tipo, bloqueado, cadastrado_em, ultimo_acesso, timezone, idioma e (com 'groups') grupos.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @param array<string, mixed> $options Opções: 'groups' (bool, padrão true: inclui grupos com nome), 'sensitive' (bool, padrão false: CPF, e-mail e nascimento sem máscara), 'fields' (string[]: restringe às chaves informadas).
+     * @return array<string, mixed>|null null se o usuário não existir.
      */
     public static function profile($user = null, array $options = [])
     {
@@ -1733,14 +2351,23 @@ class UserHelper
         return $profile;
     }
 
-    // Igual ao profile(), pensado para ApiResponseHelper::success().
+    /**
+     * Igual ao profile(), pensado para ApiResponseHelper::success().
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @param array<string, mixed> $options Mesmas opções de profile().
+     * @return array<string, mixed>|null
+     */
     public static function toApi($user = null, array $options = [])
     {
         return self::profile($user, $options);
     }
 
-    /*
-     * Contexto mínimo para LogHelper/AuditHelper.
+    /**
+     * Contexto mínimo do usuário para LogHelper/AuditHelper.
+     *
+     * @param int|string|object|array<string, mixed>|null $user Usuário: null (logado), id, username, e-mail, JUser, objeto ou array com 'id'.
+     * @return array{user_id: int|null, username: string|null, singular: string|null, pa: string|null, tipo: string|null, ip: string|null, user_agent: string|null}
      */
     public static function snapshot($user = null)
     {
@@ -1757,15 +2384,21 @@ class UserHelper
         ];
     }
 
-    // IP do cliente (REMOTE_ADDR; proxies não são considerados confiáveis).
+    /**
+     * IP do cliente (REMOTE_ADDR; proxies não são considerados confiáveis).
+     *
+     * @return string|null
+     */
     public static function ip()
     {
         return isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : null;
     }
 
-    /*
-     * Remove campos sensíveis de qualquer usuário (JUser, objeto, array).
-     * Devolve stdClass só com os campos permitidos.
+    /**
+     * Remove campos sensíveis de qualquer usuário (JUser, objeto, array). Devolve só os campos de USER_FIELDS.
+     *
+     * @param object|array<string, mixed>|null $user Usuário.
+     * @return stdClass|null null se $user for null.
      */
     public static function sanitize($user)
     {
@@ -1789,7 +2422,12 @@ class UserHelper
      * Máscaras (LGPD)
      * ================================================================= */
 
-    // '12345678909' -> '***.456.789-**'.
+    /**
+     * Mascara o CPF (LGPD): '12345678909' vira '***.456.789-**'.
+     *
+     * @param string $cpf CPF com ou sem máscara.
+     * @return string
+     */
     public static function maskCpf($cpf)
     {
         $digits = preg_replace('/\D+/', '', (string) $cpf);
@@ -1803,7 +2441,12 @@ class UserHelper
         return '***.' . substr($digits, 3, 3) . '.' . substr($digits, 6, 3) . '-**';
     }
 
-    // 'maria.silva@dominio.com' -> 'ma*********@dominio.com'.
+    /**
+     * Mascara o e-mail (LGPD): 'maria.silva@dominio.com' vira 'ma*********@dominio.com'.
+     *
+     * @param string $email E-mail.
+     * @return string
+     */
     public static function maskEmail($email)
     {
         $email = trim((string) $email);
@@ -1819,7 +2462,12 @@ class UserHelper
         return $visible . str_repeat('*', max(1, mb_strlen($local) - mb_strlen($visible))) . substr($email, $at);
     }
 
-    // 'Maria da Silva Souza' -> 'Maria da S. S.'.
+    /**
+     * Abrevia o nome (LGPD): 'Maria da Silva Souza' vira 'Maria da S. S.'.
+     *
+     * @param string $name Nome completo.
+     * @return string
+     */
     public static function maskName($name)
     {
         $parts = preg_split('/\s+/u', trim((string) $name));

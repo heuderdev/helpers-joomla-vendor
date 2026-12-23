@@ -5,7 +5,15 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
     die('Acesso restrito.');
 }
 
-/*
+/**
+ * Exceção lançada com $lancarExcecao = true quando o documento é inválido.
+ * A mensagem é a do tipo (CPF/CNPJ); o documento não vai junto, para não vazar dado pessoal.
+ */
+class DocumentoMaskerHelperException extends InvalidArgumentException
+{
+}
+
+/**
  * Valida e mascara CPF e CNPJ, inclusive o CNPJ alfanumérico (Receita
  * Federal, a partir de 2026). Serve para exibir documentos em telas,
  * e-mails, logs e exportações sem expor o número inteiro (LGPD).
@@ -59,12 +67,9 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  * só dígitos; este helper aceita também o CNPJ alfanumérico e mascara.
  *
  * null vira texto vazio (inválido). Valor que não é escalar lança TypeError.
+ *
+ * @see docs/documento-masker-helper.html
  */
-
-class DocumentoMaskerHelperException extends InvalidArgumentException
-{
-}
-
 final class DocumentoMaskerHelper
 {
     const CPF_INVALIDO = 'CPF-INVÁLIDO';
@@ -93,10 +98,21 @@ final class DocumentoMaskerHelper
     // API pública
     // ------------------------------------------------------------------
 
-    /*
-     * Valida e mascara CPF ou CNPJ (numérico ou alfanumérico).
+    /**
+     * Valida e mascara CPF ou CNPJ (numérico ou alfanumérico): '123.***.***-09'.
+     *
      * Inválido: devolve a mensagem de erro (padrão CPF_INVALIDO / CNPJ_INVALIDO;
      * troque com $mensagens ou setMensagens()) ou lança exceção.
+     *
+     * @param mixed $documento CPF ou CNPJ, com ou sem pontuação (null vira vazio, que é inválido).
+     * @param bool $lancarExcecao true lança DocumentoMaskerHelperException em vez de devolver a mensagem.
+     * @param string|array<string, string>|null $mensagens Mensagem de erro: texto (vale para CPF e CNPJ) ou array('cpf' => ..., 'cnpj' => ...).
+     * @param bool|null $completarZeros null = usa setCompletarZeros(); true/false vale só nesta chamada.
+     * @return string Documento mascarado, ou a mensagem de erro.
+     * @throws DocumentoMaskerHelperException Se inválido e $lancarExcecao for true.
+     * @throws TypeError Se $documento não for escalar/null ou $mensagens/$completarZeros tiverem tipo errado.
+     *
+     * @example DocumentoMaskerHelper::mascarar('123.456.789-09'); // '123.***.***-09'
      */
     public static function mascarar($documento, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
@@ -113,8 +129,15 @@ final class DocumentoMaskerHelper
         return self::falhar(self::identificarErro($cpf), $lancarExcecao, $mensagens);
     }
 
-    /*
+    /**
      * Mascara só CPF, no formato 123.***.***-09.
+     *
+     * @param mixed $cpf CPF com ou sem pontuação.
+     * @param bool $lancarExcecao true lança DocumentoMaskerHelperException em vez de devolver a mensagem.
+     * @param string|array<string, string>|null $mensagens Mensagem de erro: texto (vale para CPF e CNPJ) ou array('cpf' => ..., 'cnpj' => ...).
+     * @param bool|null $completarZeros null = usa setCompletarZeros(); true/false vale só nesta chamada.
+     * @return string CPF mascarado, ou a mensagem de erro.
+     * @throws DocumentoMaskerHelperException Se inválido e $lancarExcecao for true.
      */
     public static function mascararCpf($cpf, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
@@ -127,8 +150,15 @@ final class DocumentoMaskerHelper
         return self::formatarMascaraCpf($limpo);
     }
 
-    /*
+    /**
      * Mascara só CNPJ (numérico ou alfanumérico), no formato 12.3**.***\/****-90.
+     *
+     * @param mixed $cnpj CNPJ com ou sem pontuação.
+     * @param bool $lancarExcecao true lança DocumentoMaskerHelperException em vez de devolver a mensagem.
+     * @param string|array<string, string>|null $mensagens Mensagem de erro: texto (vale para CPF e CNPJ) ou array('cpf' => ..., 'cnpj' => ...).
+     * @param bool|null $completarZeros null = usa setCompletarZeros(); true/false vale só nesta chamada.
+     * @return string CNPJ mascarado, ou a mensagem de erro.
+     * @throws DocumentoMaskerHelperException Se inválido e $lancarExcecao for true.
      */
     public static function mascararCnpj($cnpj, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
@@ -141,8 +171,14 @@ final class DocumentoMaskerHelper
         return self::formatarMascaraCnpj($limpo);
     }
 
-    /*
+    /**
      * true se for CPF ou CNPJ (numérico ou alfanumérico) válido.
+     *
+     * @param mixed $documento CPF ou CNPJ, com ou sem pontuação.
+     * @param bool|null $completarZeros null = usa setCompletarZeros(); true/false vale só nesta chamada.
+     * @return bool
+     *
+     * @example DocumentoMaskerHelper::validar('11.222.333/0001-81'); // true
      */
     public static function validar($documento, $completarZeros = null)
     {
@@ -151,9 +187,14 @@ final class DocumentoMaskerHelper
         return self::cpfValido($cpf) || self::cnpjValido($cnpj);
     }
 
-    /*
-     * CPF pelo Módulo 11 oficial. Aceita com ou sem pontuação.
+    /**
+     * Valida CPF pelo Módulo 11 oficial. Aceita com ou sem pontuação.
+     *
      * validarCpf() também funciona (nome de método não diferencia maiúsculas).
+     *
+     * @param mixed $cpf CPF com ou sem pontuação.
+     * @param bool|null $completarZeros null = usa setCompletarZeros(); true/false vale só nesta chamada.
+     * @return bool
      */
     public static function validarCPF($cpf, $completarZeros = null)
     {
@@ -162,9 +203,14 @@ final class DocumentoMaskerHelper
         return self::cpfValido($limpo);
     }
 
-    /*
-     * CNPJ numérico (antigo) ou alfanumérico (novo), Módulo 11 com ASCII - 48.
+    /**
+     * Valida CNPJ numérico (antigo) ou alfanumérico (novo), Módulo 11 com ASCII - 48.
+     *
      * validarCnpj() também funciona.
+     *
+     * @param mixed $cnpj CNPJ com ou sem pontuação.
+     * @param bool|null $completarZeros null = usa setCompletarZeros(); true/false vale só nesta chamada.
+     * @return bool
      */
     public static function validarCNPJ($cnpj, $completarZeros = null)
     {
@@ -173,12 +219,21 @@ final class DocumentoMaskerHelper
         return self::cnpjValido($limpo);
     }
 
-    /*
-     * Documento válido sem pontuação e em maiúsculas, pronto para gravar
-     * numa coluna VARCHAR(14): '529.982.247-25' => '52998224725',
-     * '12.abc.345/01de-35' => '12ABC34501DE35'.
-     * Inválido: null, ou DocumentoMaskerHelperException com $lancarExcecao.
-     * Com $completarZeros, devolve já com os zeros: '4235678965' => '04235678965'.
+    /**
+     * Documento válido sem pontuação e em maiúsculas, pronto para gravar numa coluna VARCHAR(14).
+     *
+     * '529.982.247-25' => '52998224725'; '12.abc.345/01de-35' => '12ABC34501DE35'.
+     * Inválido: null (nunca a mensagem de erro), ou exceção com $lancarExcecao.
+     * Com $completarZeros devolve já com os zeros: '4235678965' => '04235678965'.
+     *
+     * @param mixed $documento CPF ou CNPJ, com ou sem pontuação.
+     * @param bool $lancarExcecao true lança DocumentoMaskerHelperException se inválido.
+     * @param string|array<string, string>|null $mensagens Mensagem de erro: texto (vale para CPF e CNPJ) ou array('cpf' => ..., 'cnpj' => ...). Usada só na exceção.
+     * @param bool|null $completarZeros null = usa setCompletarZeros(); true/false vale só nesta chamada.
+     * @return string|null Documento limpo, ou null se inválido.
+     * @throws DocumentoMaskerHelperException Se inválido e $lancarExcecao for true.
+     *
+     * @example DocumentoMaskerHelper::paraBanco('529.982.247-25'); // '52998224725'
      */
     public static function paraBanco($documento, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
@@ -199,10 +254,18 @@ final class DocumentoMaskerHelper
         return null;
     }
 
-    /*
-     * Documento completo com a máscara, para exibir:
+    /**
+     * Documento completo com a máscara, para exibir.
+     *
      * CPF 529.982.247-25, CNPJ 11.222.333/0001-81 ou 12.ABC.345/01DE-35.
      * Inválido: mensagem de erro (como em mascarar()) ou exceção.
+     *
+     * @param mixed $documento CPF ou CNPJ, com ou sem pontuação.
+     * @param bool $lancarExcecao true lança DocumentoMaskerHelperException em vez de devolver a mensagem.
+     * @param string|array<string, string>|null $mensagens Mensagem de erro: texto (vale para CPF e CNPJ) ou array('cpf' => ..., 'cnpj' => ...).
+     * @param bool|null $completarZeros null = usa setCompletarZeros(); true/false vale só nesta chamada.
+     * @return string Documento formatado, ou a mensagem de erro.
+     * @throws DocumentoMaskerHelperException Se inválido e $lancarExcecao for true.
      */
     public static function formatar($documento, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
@@ -219,8 +282,15 @@ final class DocumentoMaskerHelper
         return self::falhar(self::identificarErro($cpf), $lancarExcecao, $mensagens);
     }
 
-    /*
+    /**
      * Só CPF completo: 529.982.247-25.
+     *
+     * @param mixed $cpf CPF com ou sem pontuação.
+     * @param bool $lancarExcecao true lança DocumentoMaskerHelperException em vez de devolver a mensagem.
+     * @param string|array<string, string>|null $mensagens Mensagem de erro: texto (vale para CPF e CNPJ) ou array('cpf' => ..., 'cnpj' => ...).
+     * @param bool|null $completarZeros null = usa setCompletarZeros(); true/false vale só nesta chamada.
+     * @return string CPF formatado, ou a mensagem de erro.
+     * @throws DocumentoMaskerHelperException Se inválido e $lancarExcecao for true.
      */
     public static function formatarCpf($cpf, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
@@ -233,8 +303,15 @@ final class DocumentoMaskerHelper
         return self::formatarCompletoCpf($limpo);
     }
 
-    /*
+    /**
      * Só CNPJ completo (numérico ou alfanumérico): 11.222.333/0001-81.
+     *
+     * @param mixed $cnpj CNPJ com ou sem pontuação.
+     * @param bool $lancarExcecao true lança DocumentoMaskerHelperException em vez de devolver a mensagem.
+     * @param string|array<string, string>|null $mensagens Mensagem de erro: texto (vale para CPF e CNPJ) ou array('cpf' => ..., 'cnpj' => ...).
+     * @param bool|null $completarZeros null = usa setCompletarZeros(); true/false vale só nesta chamada.
+     * @return string CNPJ formatado, ou a mensagem de erro.
+     * @throws DocumentoMaskerHelperException Se inválido e $lancarExcecao for true.
      */
     public static function formatarCnpj($cnpj, $lancarExcecao = false, $mensagens = null, $completarZeros = null)
     {
@@ -247,8 +324,14 @@ final class DocumentoMaskerHelper
         return self::formatarCompletoCnpj($limpo);
     }
 
-    /*
-     * 'cpf', 'cnpj' ou null quando o documento não é válido.
+    /**
+     * Tipo do documento: 'cpf', 'cnpj' ou null quando não é válido.
+     *
+     * @param mixed $documento CPF ou CNPJ, com ou sem pontuação.
+     * @param bool|null $completarZeros null = usa setCompletarZeros(); true/false vale só nesta chamada.
+     * @return string|null 'cpf', 'cnpj' ou null.
+     *
+     * @example DocumentoMaskerHelper::tipo('11222333000181'); // 'cnpj'
      */
     public static function tipo($documento, $completarZeros = null)
     {
@@ -265,9 +348,14 @@ final class DocumentoMaskerHelper
         return null;
     }
 
-    /*
+    /**
      * Documento sem pontuação e em maiúsculas: '12.abc.345/01de-35' => '12ABC34501DE35'.
+     *
      * Não valida: para gravar no banco, prefira paraBanco().
+     *
+     * @param mixed $documento Texto, número ou null (null vira '').
+     * @return string
+     * @throws TypeError Se $documento não for escalar nem null.
      */
     public static function limpar($documento)
     {
@@ -281,10 +369,14 @@ final class DocumentoMaskerHelper
     // Zeros à esquerda
     // ------------------------------------------------------------------
 
-    /*
-     * Liga ou desliga, para o processo todo, o preenchimento de zeros à
-     * esquerda (padrão: desligado). O parâmetro $completarZeros de cada
-     * método, quando true ou false, vale mais que esta configuração.
+    /**
+     * Liga ou desliga, para o processo todo, o preenchimento de zeros à esquerda (padrão: desligado).
+     *
+     * O parâmetro $completarZeros de cada método, quando true ou false, vale mais que esta configuração.
+     *
+     * @param bool $ativo true liga, false desliga.
+     * @return void
+     * @throws TypeError Se $ativo não for bool.
      */
     public static function setCompletarZeros($ativo)
     {
@@ -295,8 +387,10 @@ final class DocumentoMaskerHelper
         self::$completarZerosPadrao = $ativo;
     }
 
-    /*
+    /**
      * true se o preenchimento de zeros estiver ligado para o processo.
+     *
+     * @return bool
      */
     public static function completarZerosAtivo()
     {
@@ -307,11 +401,16 @@ final class DocumentoMaskerHelper
     // Mensagens de erro
     // ------------------------------------------------------------------
 
-    /*
-     * Troca as mensagens padrão de documento inválido para o processo todo
-     * (por exemplo, no bootstrap do componente). Aceita as mesmas formas do
-     * parâmetro $mensagens: texto (as duas) ou array('cpf' => ..., 'cnpj' => ...).
+    /**
+     * Troca as mensagens padrão de documento inválido para o processo todo (ex.: no bootstrap do componente).
+     *
+     * Aceita as mesmas formas do parâmetro $mensagens: texto (as duas) ou array('cpf' => ..., 'cnpj' => ...).
      * A chave que não vier continua como está.
+     *
+     * @param string|array<string, string> $mensagens Texto único ou array com as chaves 'cpf' e/ou 'cnpj'.
+     * @return void
+     * @throws InvalidArgumentException Se o array tiver chave diferente de 'cpf'/'cnpj'.
+     * @throws TypeError Se o tipo de $mensagens ou de algum valor for inválido.
      */
     public static function setMensagens($mensagens)
     {
@@ -320,8 +419,10 @@ final class DocumentoMaskerHelper
         }
     }
 
-    /*
+    /**
      * Volta às constantes CPF_INVALIDO e CNPJ_INVALIDO.
+     *
+     * @return void
      */
     public static function resetMensagens()
     {
@@ -331,8 +432,10 @@ final class DocumentoMaskerHelper
         );
     }
 
-    /*
-     * Mensagens em uso: array('cpf' => ..., 'cnpj' => ...).
+    /**
+     * Mensagens de erro em uso.
+     *
+     * @return array{cpf: string, cnpj: string}
      */
     public static function mensagens()
     {

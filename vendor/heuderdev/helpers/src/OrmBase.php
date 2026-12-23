@@ -17,71 +17,102 @@ if (!class_exists('DateHelper')) {
     require_once __DIR__ . '/DateHelper.php';
 }
 
+/**
+ * Query builder fluente e base de models para tabelas do Joomla (MySQL e PostgreSQL).
+ *
+ * Use direto (new OrmBase('#__tabela')), via OrmTables::table() ou estenda para criar models
+ * (protected $table, $softDeletes, $casts, $fillable...). where/orderBy/limit... devolvem
+ * $this para encadear; get()/first()/paginate() executam e limpam a consulta.
+ *
+ * @see docs/orm-base-models.html
+ * @see docs/orm-base-consultas.html
+ * @see docs/orm-base-escrita.html
+ */
 class OrmBase
 {
+    /** @var object Driver de banco em uso (resolvido por DbConnectionHelper::resolve()). */
     protected $db;
 
-    /*
-     * Conexão usada pelo model: null (conexão do Joomla), nome registrado
-     * no DbConnectionHelper ou um driver. Pode ser sobrescrita com a
-     * opção 'connection' no construtor/query().
+    /**
+     * @var string|object|null Conexão do model: null (conexão do Joomla), nome registrado no
+     *                         DbConnectionHelper ou um driver. Pode ser trocada pela opção
+     *                         'connection' no construtor/query().
      */
     protected $connection = null;
 
+    /** @var string|null Cache do tipo de servidor (DbConnectionHelper::MYSQL ou ::POSTGRESQL). */
     protected $serverType = null;
 
+    /** @var string Nome da tabela, com #__ para o prefixo do Joomla (aceita alias: '#__pedidos AS p'). */
     protected $table;
 
+    /** @var string Coluna da chave primária (usada por find, update, delete, restore...). */
     protected $primaryKey = 'id';
 
+    /** @var bool Preenche createdAtColumn/updatedAtColumn automaticamente ao gravar. */
     protected $timestamps = true;
 
+    /** @var string Coluna preenchida na criação (e usada por latest()/oldest() por padrão). */
     protected $createdAtColumn = 'created_at';
 
+    /** @var string Coluna preenchida a cada gravação. */
     protected $updatedAtColumn = 'updated_at';
 
+    /** @var bool Se true, delete() só preenche deletedAtColumn e as consultas ignoram os excluídos. */
     protected $softDeletes = false;
 
+    /** @var string Coluna usada no soft delete. */
     protected $deletedAtColumn = 'deleted_at';
 
+    /** @var array<string, string> Conversões por coluna: int, float, bool, string, array/json, date/datetime. */
     protected $casts = [];
 
+    /** @var string[] Colunas graváveis em create/update (vazio = todas as colunas da tabela). */
     protected $fillable = [];
 
+    /** @var string[] Colunas que nunca são gravadas por create/update. */
     protected $guarded = [];
 
+    /** @var string[]|null Cache das colunas da tabela (getTableColumns()). */
     protected $tableColumns = null;
 
+    /** @var array<int, array<string, mixed>> Condições where acumuladas (estrutura interna). */
     protected $wheres = [];
 
+    /** @var array<int, string> Colunas/expressões do SELECT acumuladas (vazio = *). */
     protected $selects = [];
 
+    /** @var array<int, array{tabela: string, condicao: string|null, tipo: string}> JOINs acumulados. */
     protected $joins = [];
 
+    /** @var string[] Cláusulas ORDER BY já escapadas. */
     protected $orders = [];
 
+    /** @var string[] Colunas do GROUP BY já escapadas. */
     protected $groups = [];
 
+    /** @var string[] Condições HAVING em SQL. */
     protected $havings = [];
 
+    /** @var int|null LIMIT da consulta montada. */
     protected $limitValue = null;
 
+    /** @var int|null OFFSET da consulta montada. */
     protected $offsetValue = null;
 
+    /** @var bool Libera updateWhere()/deleteWhere() sem where na próxima operação. */
     protected $allowMassOperation = false;
 
+    /** @var bool Com softDeletes, inclui os registros excluídos na próxima operação (withTrashed()). */
+    protected $withTrashed = false;
+
+    /** @var bool Se true, o SELECT termina em FOR UPDATE (exige transação ativa). */
     protected $lockForUpdate = false;
 
-    /*
-     * Opções aceitas no construtor. Só as informadas sobrescrevem as
-     * propriedades; as demais mantêm o valor definido na classe, o que
-     * permite models do tipo:
-     *
-     * class PedidoModel extends OrmBase
-     * {
-     *     protected $table = '#__pedidos';
-     *     protected $softDeletes = true;
-     * }
+    /**
+     * @var array<string, string> Opções aceitas no construtor e o tipo de cada uma ('string', 'bool', 'array').
+     *                            Só as informadas sobrescrevem as propriedades; as demais mantêm o valor da
+     *                            classe, o que permite models com protected $table e $softDeletes.
      */
     protected static $opcoesPermitidas = [
         'primaryKey' => 'string',
@@ -95,6 +126,17 @@ class OrmBase
         'guarded' => 'array',
     ];
 
+    /**
+     * Cria a consulta/model para a tabela.
+     *
+     * Em um model que define protected $table, $table pode ser omitido.
+     * Opções: 'connection', 'primaryKey', 'timestamps', 'createdAtColumn', 'updatedAtColumn',
+     * 'softDeletes', 'deletedAtColumn', 'casts', 'fillable', 'guarded'.
+     *
+     * @param string|null $table Nome da tabela (#__ vira o prefixo do Joomla).
+     * @param array{connection?: string|object|null, primaryKey?: string, timestamps?: bool, createdAtColumn?: string, updatedAtColumn?: string, softDeletes?: bool, deletedAtColumn?: string, casts?: array<string, string>, fillable?: string[], guarded?: string[]} $opcoes
+     * @throws InvalidArgumentException Se nenhuma tabela for informada (parâmetro ou propriedade).
+     */
     public function __construct($table = null, array $opcoes = [])
     {
         if ($table !== null) {
@@ -134,29 +176,48 @@ class OrmBase
         }
     }
 
-    /*
+    /**
      * Ponto de entrada dos models: PedidoModel::query()->where(...)->get().
-     * Cada chamada devolve uma instância nova, sem filtros de consultas
-     * anteriores.
+     *
+     * Cada chamada devolve uma instância nova, sem filtros de consultas anteriores.
+     *
+     * @param array<string, mixed> $opcoes Mesmas opções do construtor.
+     * @return static
+     *
+     * @example PedidoModel::query()->where('status', 'pago')->get();
      */
     public static function query(array $opcoes = [])
     {
         return new static(null, $opcoes);
     }
 
+    /**
+     * Nova instância do model apontando para outra tabela.
+     *
+     * @param string $table Nome da tabela (#__ vira o prefixo do Joomla).
+     * @param array<string, mixed> $opcoes Mesmas opções do construtor.
+     * @return static
+     */
     public static function tabela($table, array $opcoes = [])
     {
         return new static($table, $opcoes);
     }
 
+    /**
+     * Driver de banco usado por este model.
+     *
+     * @return object
+     */
     public function db()
     {
         return $this->db;
     }
 
-    /*
-     * DbConnectionHelper::MYSQL ou ::POSTGRESQL. Usado para gerar o SQL
-     * certo onde os dois bancos diferem.
+    /**
+     * Tipo do servidor: DbConnectionHelper::MYSQL ou ::POSTGRESQL. Usado para gerar o SQL certo
+     * onde os dois bancos diferem.
+     *
+     * @return string
      */
     public function serverType()
     {
@@ -167,15 +228,23 @@ class OrmBase
         return $this->serverType;
     }
 
+    /**
+     * Diz se a conexão deste model é PostgreSQL.
+     *
+     * @return bool
+     */
     protected function isPostgres()
     {
         return $this->serverType() === DbConnectionHelper::POSTGRESQL;
     }
 
-    /*
-     * Converte um valor do PHP para literal SQL: null vira NULL e bool
-     * vira 1/0. Sem isso, quote(false) gera '' (erro em colunas numéricas
-     * e booleanas no PostgreSQL) e quote(null) também gera ''.
+    /**
+     * Converte um valor do PHP para literal SQL: null vira NULL e bool vira 1/0.
+     *
+     * Sem isso, quote(false) e quote(null) geram '' (erro em colunas numéricas e booleanas no PostgreSQL).
+     *
+     * @param mixed $valor
+     * @return string SQL já escapado.
      */
     protected function valorSql($valor)
     {
@@ -190,13 +259,24 @@ class OrmBase
         return $this->db->quote($valor);
     }
 
+    /**
+     * Nome da tabela deste model, como foi informado (com #__).
+     *
+     * @return string
+     */
     public function tabelaAtual()
     {
         return $this->table;
     }
 
+    /**
+     * Limpa where, select, join, order, group, having, limit/offset, allowMassOperation, withTrashed e lockForUpdate.
+     *
+     * @return static
+     */
     public function newQuery()
     {
+        $this->withTrashed = false;
         $this->wheres = [];
         $this->selects = [];
         $this->joins = [];
@@ -211,9 +291,11 @@ class OrmBase
         return $this;
     }
 
-    /*
-     * Libera updateWhere()/deleteWhere() sem nenhum where, ou seja,
-     * atingindo a tabela inteira. Vale só para a próxima operação.
+    /**
+     * Libera updateWhere()/deleteWhere() sem nenhum where, atingindo a tabela inteira.
+     * Vale só para a próxima operação.
+     *
+     * @return static
      */
     public function allowMassOperation()
     {
@@ -222,6 +304,30 @@ class OrmBase
         return $this;
     }
 
+    /**
+     * Com softDeletes, inclui os registros excluídos na próxima operação (leitura, find(), updateWhere(), deleteWhere()).
+     *
+     * Sem ele, consultas e escritas em massa só enxergam as linhas com deletedAtColumn NULL. Sem softDeletes, não muda nada.
+     * Vale só para a próxima operação.
+     *
+     * @return static
+     *
+     * @example PedidoModel::query()->withTrashed()->where('cliente_id', 5)->updateWhere(['deleted_at' => null]);
+     */
+    public function withTrashed()
+    {
+        $this->withTrashed = true;
+
+        return $this;
+    }
+
+    /**
+     * Impede UPDATE/DELETE em massa sem where (a menos que allowMassOperation() tenha sido chamado).
+     *
+     * @param string $operacao Nome da operação, para a mensagem de erro.
+     * @return void
+     * @throws LogicException Se não houver where e a operação em massa não foi liberada.
+     */
     protected function garantirFiltroParaOperacaoEmMassa($operacao)
     {
         if (!empty($this->wheres) || $this->allowMassOperation) {
@@ -237,6 +343,12 @@ class OrmBase
         );
     }
 
+    /**
+     * Nomes das colunas da tabela (com cache).
+     *
+     * @return string[]
+     * @throws RuntimeException Se o banco não conseguir listar as colunas.
+     */
     protected function getTableColumns()
     {
         if ($this->tableColumns !== null) {
@@ -259,6 +371,12 @@ class OrmBase
         return $this->tableColumns;
     }
 
+    /**
+     * Mantém só as colunas que existem na tabela e passam por fillable/guarded.
+     *
+     * @param array<string, mixed> $dados [coluna => valor].
+     * @return array<string, mixed>
+     */
     protected function filtrarColunasValidas(array $dados)
     {
         $colunasValidas = $this->getTableColumns();
@@ -286,6 +404,15 @@ class OrmBase
         return $dadosFiltrados;
     }
 
+    /**
+     * Converte o valor lido do banco segundo $casts da coluna (null passa direto).
+     *
+     * Bool entende 't'/'f' do PostgreSQL; array/json decodifica texto JSON.
+     *
+     * @param string $coluna
+     * @param mixed $valor
+     * @return mixed
+     */
     protected function aplicarCast($coluna, $valor)
     {
         if ($valor === null) {
@@ -343,6 +470,12 @@ class OrmBase
         }
     }
 
+    /**
+     * Aplica $casts nas propriedades do objeto lido.
+     *
+     * @param object|null $objeto
+     * @return object|null
+     */
     protected function aplicarCastsEmObjeto($objeto)
     {
         if ($objeto === null) {
@@ -361,6 +494,12 @@ class OrmBase
         return $objeto;
     }
 
+    /**
+     * Aplica $casts em cada objeto da lista.
+     *
+     * @param array<int, object> $lista
+     * @return array<int, object>
+     */
     protected function aplicarCastsEmLista(array $lista)
     {
         foreach ($lista as $indice => $objeto) {
@@ -370,6 +509,13 @@ class OrmBase
         return $lista;
     }
 
+    /**
+     * Converte o valor para gravar: array vira JSON nas colunas array/json; bool vira 1/0.
+     *
+     * @param string $coluna
+     * @param mixed $valor
+     * @return mixed
+     */
     protected function prepararValorParaPersistencia($coluna, $valor)
     {
         if (isset($this->casts[$coluna])
@@ -390,13 +536,17 @@ class OrmBase
         return $valor;
     }
 
-    /*
-     * Executa uma operação e padroniza o erro: qualquer exceção vira
-     * RuntimeException "<mensagem> na tabela <tabela>: <erro original>",
-     * código 500, com a exceção original em getPrevious().
+    /**
+     * Executa uma operação e padroniza o erro: qualquer exceção vira RuntimeException
+     * "<mensagem> na tabela <tabela>: <erro original>", código 500, com a original em getPrevious().
      *
-     * LogicException (uso incorreto do ORM, ex.: lockForUpdate() fora de
-     * transação) sobe sem embrulho, para não parecer erro de banco.
+     * LogicException (uso incorreto do ORM, ex.: lockForUpdate() fora de transação) sobe sem embrulho.
+     *
+     * @param callable(): mixed $operacao
+     * @param string $mensagemErro Início da mensagem de erro.
+     * @return mixed O que $operacao devolver.
+     * @throws LogicException
+     * @throws RuntimeException
      */
     protected function executar(callable $operacao, $mensagemErro)
     {
@@ -415,9 +565,15 @@ class OrmBase
         }
     }
 
-    /*
-     * Igual a executar(), mas limpa a query no final, com sucesso ou
-     * erro. Usado pelos métodos que encerram uma consulta montada.
+    /**
+     * Igual a executar(), mas limpa a consulta no final, com sucesso ou erro.
+     * Usado pelos métodos que encerram uma consulta montada.
+     *
+     * @param callable(): mixed $operacao
+     * @param string $mensagemErro Início da mensagem de erro.
+     * @return mixed O que $operacao devolver.
+     * @throws LogicException
+     * @throws RuntimeException
      */
     protected function executarEResetar(callable $operacao, $mensagemErro)
     {
@@ -428,6 +584,16 @@ class OrmBase
         }
     }
 
+    /**
+     * Define as colunas do SELECT (acumula entre chamadas; sem nenhuma, usa *).
+     *
+     * Aceita um array ou várias colunas como argumentos: select('id', 'nome').
+     *
+     * @param string|string[] $colunas Coluna(s) ou expressão(ões) SQL.
+     * @return static
+     *
+     * @example OrmTables::table('#__pedidos')->select(['id', 'total'])->get();
+     */
     public function select($colunas)
     {
         $colunas = is_array($colunas)
@@ -441,15 +607,17 @@ class OrmBase
         return $this;
     }
 
-    /*
-     * Aplica $callback só quando $valor é verdadeiro. Evita quebrar a
-     * cadeia com if quando o filtro vem da tela:
+    /**
+     * Aplica $callback só quando $valor é verdadeiro, sem quebrar a cadeia com if.
      *
-     * ->when($status, function ($q, $status) {
-     *     $q->where('status', $status);
-     * })
+     * Cuidado: '0', 0 e '' contam como falso. Se $valor for falso e $senao for callable, ele roda.
      *
-     * Cuidado: '0', 0 e '' contam como falso.
+     * @param mixed $valor Condição.
+     * @param callable(static $q, mixed $valor): mixed $callback Recebe a consulta e o valor.
+     * @param callable(static $q, mixed $valor): mixed|null $senao Roda quando $valor é falso.
+     * @return static
+     *
+     * @example ->when($status, function ($q, $status) { $q->where('status', $status); })
      */
     public function when($valor, callable $callback, $senao = null)
     {
@@ -462,6 +630,13 @@ class OrmBase
         return $this;
     }
 
+    /**
+     * Acrescenta uma condição à lista de wheres.
+     *
+     * @param array<string, mixed> $condicao Estrutura com 'tipo' e dados da condição.
+     * @param string $conector 'AND' ou 'OR'.
+     * @return static
+     */
     protected function adicionarWhere(array $condicao, $conector = 'AND')
     {
         $condicao['conector'] = $conector;
@@ -471,6 +646,16 @@ class OrmBase
         return $this;
     }
 
+    /**
+     * Monta where de comparação a partir de func_get_args(): (coluna, valor) ou (coluna, operador, valor).
+     *
+     * Valor null vira IS NULL (operador =) ou IS NOT NULL (!= ou <>).
+     *
+     * @param array<int, mixed> $argumentos
+     * @param string $conector 'AND' ou 'OR'.
+     * @return static
+     * @throws InvalidArgumentException Se o operador for inválido ou usado com null.
+     */
     protected function adicionarWhereBasico(array $argumentos, $conector)
     {
         if (count($argumentos) === 2) {
@@ -523,16 +708,46 @@ class OrmBase
         ], $conector);
     }
 
+    /**
+     * Condição AND: where('col', valor) ou where('col', operador, valor).
+     *
+     * Operadores: =, !=, <>, >, <, >=, <=. Valor null vira IS NULL (ou IS NOT NULL com != / <>).
+     * O valor é sempre escapado.
+     *
+     * @param string $coluna
+     * @param mixed $operadorOuValor Operador (com 3 argumentos) ou o valor (com 2).
+     * @param mixed $valor Valor, quando o segundo argumento é o operador.
+     * @return static
+     * @throws InvalidArgumentException Se o operador for inválido.
+     *
+     * @example ->where('status', 'pago')->where('total', '>', 100)
+     */
     public function where($coluna, $operadorOuValor, $valor = null)
     {
         return $this->adicionarWhereBasico(func_get_args(), 'AND');
     }
 
+    /**
+     * Condição OR: mesmos argumentos de where().
+     *
+     * @param string $coluna
+     * @param mixed $operadorOuValor Operador (com 3 argumentos) ou o valor (com 2).
+     * @param mixed $valor Valor, quando o segundo argumento é o operador.
+     * @return static
+     * @throws InvalidArgumentException Se o operador for inválido.
+     */
     public function orWhere($coluna, $operadorOuValor, $valor = null)
     {
         return $this->adicionarWhereBasico(func_get_args(), 'OR');
     }
 
+    /**
+     * Condição AND coluna IN (...). Lista vazia gera condição sempre falsa (1 = 0).
+     *
+     * @param string $coluna
+     * @param array<int, mixed> $valores
+     * @return static
+     */
     public function whereIn($coluna, array $valores)
     {
         return $this->adicionarWhere([
@@ -543,6 +758,13 @@ class OrmBase
         ]);
     }
 
+    /**
+     * Condição OR coluna IN (...). Lista vazia gera condição sempre falsa (1 = 0).
+     *
+     * @param string $coluna
+     * @param array<int, mixed> $valores
+     * @return static
+     */
     public function orWhereIn($coluna, array $valores)
     {
         return $this->adicionarWhere([
@@ -553,6 +775,13 @@ class OrmBase
         ], 'OR');
     }
 
+    /**
+     * Condição AND coluna NOT IN (...). Lista vazia gera condição sempre verdadeira (1 = 1).
+     *
+     * @param string $coluna
+     * @param array<int, mixed> $valores
+     * @return static
+     */
     public function whereNotIn($coluna, array $valores)
     {
         return $this->adicionarWhere([
@@ -563,6 +792,12 @@ class OrmBase
         ]);
     }
 
+    /**
+     * Condição AND coluna IS NULL.
+     *
+     * @param string $coluna
+     * @return static
+     */
     public function whereNull($coluna)
     {
         return $this->adicionarWhere([
@@ -572,6 +807,12 @@ class OrmBase
         ]);
     }
 
+    /**
+     * Condição OR coluna IS NULL.
+     *
+     * @param string $coluna
+     * @return static
+     */
     public function orWhereNull($coluna)
     {
         return $this->adicionarWhere([
@@ -581,6 +822,12 @@ class OrmBase
         ], 'OR');
     }
 
+    /**
+     * Condição AND coluna IS NOT NULL.
+     *
+     * @param string $coluna
+     * @return static
+     */
     public function whereNotNull($coluna)
     {
         return $this->adicionarWhere([
@@ -590,6 +837,14 @@ class OrmBase
         ]);
     }
 
+    /**
+     * Condição AND coluna BETWEEN inicial AND final.
+     *
+     * @param string $coluna
+     * @param mixed $valorInicial
+     * @param mixed $valorFinal
+     * @return static
+     */
     public function whereBetween($coluna, $valorInicial, $valorFinal)
     {
         return $this->adicionarWhere([
@@ -600,6 +855,15 @@ class OrmBase
         ]);
     }
 
+    /**
+     * Condição AND coluna LIKE '%valor%' (ILIKE no PostgreSQL, para ignorar maiúsculas como no MySQL).
+     *
+     * O valor é escapado e envolvido em %...% automaticamente.
+     *
+     * @param string $coluna
+     * @param string $valor Texto a procurar.
+     * @return static
+     */
     public function whereLike($coluna, $valor)
     {
         return $this->adicionarWhere([
@@ -609,6 +873,13 @@ class OrmBase
         ]);
     }
 
+    /**
+     * Condição OR coluna LIKE '%valor%' (ILIKE no PostgreSQL).
+     *
+     * @param string $coluna
+     * @param string $valor Texto a procurar.
+     * @return static
+     */
     public function orWhereLike($coluna, $valor)
     {
         return $this->adicionarWhere([
@@ -618,6 +889,12 @@ class OrmBase
         ], 'OR');
     }
 
+    /**
+     * Condição AND com SQL escrito à mão. Não é escapado: nunca concatene dados do usuário aqui.
+     *
+     * @param string $expressaoSql Expressão SQL.
+     * @return static
+     */
     public function whereRaw($expressaoSql)
     {
         return $this->adicionarWhere([
@@ -626,17 +903,16 @@ class OrmBase
         ]);
     }
 
-    /*
-     * Agrupa condições entre parênteses:
+    /**
+     * Agrupa condições entre parênteses: ativo = 1 AND (estoque <= 5 OR preco <= 0).
      *
-     * ->where('ativo', 1)
-     * ->whereGroup(function ($q) {
-     *     $q->where('estoque', '<=', 5)->orWhere('preco', '<=', 0);
-     * })
+     * Dentro do callback use só métodos where*. Grupo vazio é ignorado.
      *
-     * gera: ativo = 1 AND (estoque <= 5 OR preco <= 0)
+     * @param callable(static $q): mixed $callback Monta as condições do grupo.
+     * @param string $conector 'AND' ou 'OR' (como o grupo se liga ao resto).
+     * @return static
      *
-     * Dentro do callback use só métodos where*.
+     * @example ->where('ativo', 1)->whereGroup(function ($q) { $q->where('estoque', '<=', 5)->orWhere('preco', '<=', 0); })
      */
     public function whereGroup(callable $callback, $conector = 'AND')
     {
@@ -661,11 +937,30 @@ class OrmBase
         ], $conector);
     }
 
+    /**
+     * Como whereGroup(), ligando o grupo com OR.
+     *
+     * @param callable(static $q): mixed $callback Monta as condições do grupo.
+     * @return static
+     */
     public function orWhereGroup(callable $callback)
     {
         return $this->whereGroup($callback, 'OR');
     }
 
+    /**
+     * Adiciona um JOIN. A condição ON vai como SQL (não escapada).
+     *
+     * Tipos: INNER, LEFT, LEFT OUTER, RIGHT, RIGHT OUTER, CROSS (aceita também "LEFT JOIN" etc.).
+     * FULL JOIN lança exceção (sem suporte no MySQL).
+     *
+     * @param string $tabela Tabela, com alias opcional ('#__itens i').
+     * @param string|null $condicao Condição ON; obrigatória, exceto em CROSS.
+     * @param string $tipo Tipo do JOIN.
+     * @return static
+     * @throws InvalidArgumentException Se tabela/condição faltar ou o tipo for inválido.
+     * @throws RuntimeException Para FULL OUTER JOIN.
+     */
     public function join($tabela, $condicao = null, $tipo = 'INNER')
     {
         $tabela = trim((string) $tabela);
@@ -730,36 +1025,84 @@ class OrmBase
         return $this;
     }
 
+    /**
+     * INNER JOIN.
+     *
+     * @param string $tabela Tabela, com alias opcional.
+     * @param string $condicao Condição ON em SQL.
+     * @return static
+     */
     public function innerJoin($tabela, $condicao)
     {
         return $this->join($tabela, $condicao, 'INNER');
     }
 
+    /**
+     * LEFT JOIN.
+     *
+     * @param string $tabela Tabela, com alias opcional.
+     * @param string $condicao Condição ON em SQL.
+     * @return static
+     */
     public function leftJoin($tabela, $condicao)
     {
         return $this->join($tabela, $condicao, 'LEFT');
     }
 
+    /**
+     * LEFT OUTER JOIN.
+     *
+     * @param string $tabela Tabela, com alias opcional.
+     * @param string $condicao Condição ON em SQL.
+     * @return static
+     */
     public function leftOuterJoin($tabela, $condicao)
     {
         return $this->join($tabela, $condicao, 'LEFT OUTER');
     }
 
+    /**
+     * RIGHT JOIN.
+     *
+     * @param string $tabela Tabela, com alias opcional.
+     * @param string $condicao Condição ON em SQL.
+     * @return static
+     */
     public function rightJoin($tabela, $condicao)
     {
         return $this->join($tabela, $condicao, 'RIGHT');
     }
 
+    /**
+     * RIGHT OUTER JOIN.
+     *
+     * @param string $tabela Tabela, com alias opcional.
+     * @param string $condicao Condição ON em SQL.
+     * @return static
+     */
     public function rightOuterJoin($tabela, $condicao)
     {
         return $this->join($tabela, $condicao, 'RIGHT OUTER');
     }
 
+    /**
+     * CROSS JOIN (sem condição ON).
+     *
+     * @param string $tabela Tabela, com alias opcional.
+     * @return static
+     */
     public function crossJoin($tabela)
     {
         return $this->join($tabela, null, 'CROSS');
     }
 
+    /**
+     * Acrescenta ORDER BY (a coluna é escapada).
+     *
+     * @param string $coluna
+     * @param string $direcao 'ASC' ou 'DESC'; qualquer outro valor vira 'ASC'.
+     * @return static
+     */
     public function orderBy($coluna, $direcao = 'ASC')
     {
         $direcao = strtoupper($direcao) === 'DESC'
@@ -771,6 +1114,12 @@ class OrmBase
         return $this;
     }
 
+    /**
+     * ORDER BY coluna DESC (mais recentes primeiro).
+     *
+     * @param string|null $coluna Padrão: createdAtColumn.
+     * @return static
+     */
     public function latest($coluna = null)
     {
         return $this->orderBy(
@@ -779,6 +1128,12 @@ class OrmBase
         );
     }
 
+    /**
+     * ORDER BY coluna ASC (mais antigos primeiro).
+     *
+     * @param string|null $coluna Padrão: createdAtColumn.
+     * @return static
+     */
     public function oldest($coluna = null)
     {
         return $this->orderBy(
@@ -787,6 +1142,12 @@ class OrmBase
         );
     }
 
+    /**
+     * Acrescenta GROUP BY (a coluna é escapada).
+     *
+     * @param string $coluna
+     * @return static
+     */
     public function groupBy($coluna)
     {
         $this->groups[] = $this->db->quoteName($coluna);
@@ -794,6 +1155,12 @@ class OrmBase
         return $this;
     }
 
+    /**
+     * Acrescenta HAVING com SQL escrito à mão. Não é escapado: nunca concatene dados do usuário aqui.
+     *
+     * @param string $condicaoSql
+     * @return static
+     */
     public function having($condicaoSql)
     {
         $this->havings[] = $condicaoSql;
@@ -801,6 +1168,13 @@ class OrmBase
         return $this;
     }
 
+    /**
+     * Define LIMIT e OFFSET.
+     *
+     * @param int $quantidade Máximo de linhas.
+     * @param int $offset Linhas a pular.
+     * @return static
+     */
     public function limit($quantidade, $offset = 0)
     {
         $this->limitValue = (int) $quantidade;
@@ -809,20 +1183,15 @@ class OrmBase
         return $this;
     }
 
-    /*
-     * SELECT ... FOR UPDATE: trava as linhas lidas até o fim da
-     * transação. Outra transação que tente travar ou alterar as mesmas
-     * linhas espera. Use para "ler, conferir e depois gravar":
+    /**
+     * SELECT ... FOR UPDATE: trava as linhas lidas até o fim da transação.
      *
-     * DbTransactionHelper::run(function () {
-     *     $produto = ProdutoModel::query()
-     *         ->where('id', $id)
-     *         ->lockForUpdate()
-     *         ->first();
-     *     // ninguém altera este produto até o COMMIT
-     * });
+     * Use para "ler, conferir e depois gravar". Fora de transação lança LogicException ao executar;
+     * não pode ser combinado com count/sum/avg/min/max.
      *
-     * Fora de uma transação a trava não teria efeito, então lança erro.
+     * @return static
+     *
+     * @example DbTransactionHelper::run(function () use ($id) { $p = ProdutoModel::query()->where('id', $id)->lockForUpdate()->first(); });
      */
     public function lockForUpdate()
     {
@@ -831,6 +1200,12 @@ class OrmBase
         return $this;
     }
 
+    /**
+     * Aplica os wheres acumulados ao query do Joomla, entre parênteses.
+     *
+     * @param object $query Query do Joomla.
+     * @return object O mesmo query.
+     */
     protected function montarWheres($query)
     {
         if (empty($this->wheres)) {
@@ -846,6 +1221,12 @@ class OrmBase
         return $query;
     }
 
+    /**
+     * Junta as condições em uma expressão SQL (AND/OR na ordem em que foram adicionadas).
+     *
+     * @param array<int, array<string, mixed>> $wheres
+     * @return string
+     */
     protected function montarExpressaoWheres(array $wheres)
     {
         $expressoes = [];
@@ -861,6 +1242,13 @@ class OrmBase
         return implode(' ', $expressoes);
     }
 
+    /**
+     * Converte uma condição where em SQL.
+     *
+     * @param array<string, mixed> $condicao
+     * @return string
+     * @throws RuntimeException Se o tipo de condição for desconhecido.
+     */
     protected function montarCondicaoUnica(array $condicao)
     {
         switch ($condicao['tipo']) {
@@ -923,15 +1311,12 @@ class OrmBase
         }
     }
 
-    /*
-     * Aceita:
-     * - #__pedidos
-     * - #__pedidos AS p
-     * - #__pedidos p
+    /**
+     * Escapa a tabela e o alias opcional: '#__pedidos', '#__pedidos AS p' ou '#__pedidos p'
+     * viram `#__pedidos` ou `#__pedidos` AS `p`.
      *
-     * Retorna:
-     * - `#__pedidos`
-     * - `#__pedidos` AS `p`
+     * @param string $tabela
+     * @return string
      */
     protected function montarTabelaComAlias($tabela)
     {
@@ -962,6 +1347,12 @@ class OrmBase
         return $this->db->quoteName($tabela);
     }
 
+    /**
+     * Aplica os JOINs acumulados ao query do Joomla.
+     *
+     * @param object $query Query do Joomla.
+     * @return object O mesmo query.
+     */
     protected function montarJoins($query)
     {
         foreach ($this->joins as $join) {
@@ -983,6 +1374,11 @@ class OrmBase
         return $query;
     }
 
+    /**
+     * Monta o SELECT completo (select, from, joins, wheres, soft delete, group, having, order).
+     *
+     * @return object Query do Joomla.
+     */
     protected function montarQueryBase()
     {
         $query = $this->db->getQuery(true);
@@ -997,7 +1393,7 @@ class OrmBase
         $this->montarJoins($query);
         $this->montarWheres($query);
 
-        if ($this->softDeletes) {
+        if ($this->softDeletes && !$this->withTrashed) {
             $query->where(
                 $this->db->quoteName($this->deletedAtColumn) .
                 ' IS NULL'
@@ -1019,11 +1415,14 @@ class OrmBase
         return $query;
     }
 
-    /*
-     * Prepara o SELECT no driver. Com lockForUpdate(), o LIMIT é montado
-     * aqui, porque o FOR UPDATE precisa vir depois do LIMIT e o driver
-     * acrescentaria o LIMIT no fim. "LIMIT n OFFSET m" funciona tanto no
-     * MySQL quanto no PostgreSQL.
+    /**
+     * Entrega o SELECT ao driver. Com lockForUpdate(), monta o LIMIT/OFFSET no SQL e acrescenta FOR UPDATE.
+     *
+     * @param object|string $query Query do Joomla ou SQL pronto.
+     * @param int $offset
+     * @param int $limite 0 = sem limite.
+     * @return void
+     * @throws LogicException Se lockForUpdate() for usado fora de transação.
      */
     protected function prepararSelect($query, $offset = 0, $limite = 0)
     {
@@ -1052,10 +1451,12 @@ class OrmBase
         $this->db->setQuery($sql . ' FOR UPDATE');
     }
 
-    /*
-     * O PostgreSQL não aceita FOR UPDATE com COUNT/SUM/AVG/MIN/MAX. Para
-     * o código funcionar igual nos dois bancos, recusa nos dois: trave as
-     * linhas com get()/first() e calcule a partir delas.
+    /**
+     * Recusa lockForUpdate() com COUNT/SUM/AVG/MIN/MAX (o PostgreSQL não aceita; vale nos dois bancos).
+     *
+     * @param string $funcao Nome da agregação, para a mensagem.
+     * @return void
+     * @throws LogicException Se lockForUpdate() estiver ativo.
      */
     protected function recusarLockEmAgregacao($funcao)
     {
@@ -1071,6 +1472,15 @@ class OrmBase
         );
     }
 
+    /**
+     * Executa a consulta e devolve todas as linhas (com $casts aplicados). Limpa a consulta no fim.
+     *
+     * @return array<int, object> Linhas como objetos (lista vazia se nada for encontrado).
+     * @throws RuntimeException Em erro do banco.
+     * @throws LogicException Se lockForUpdate() for usado fora de transação.
+     *
+     * @example OrmTables::table('#__pedidos')->where('status', 'pago')->orderBy('id', 'DESC')->limit(10)->get();
+     */
     public function get()
     {
         return $this->executarEResetar(function () {
@@ -1086,6 +1496,12 @@ class OrmBase
         }, 'Erro ao executar consulta');
     }
 
+    /**
+     * Primeira linha da consulta (aplica LIMIT 1) ou null.
+     *
+     * @return object|null
+     * @throws RuntimeException Em erro do banco.
+     */
     public function first()
     {
         $this->limitValue = 1;
@@ -1098,20 +1514,42 @@ class OrmBase
             : null;
     }
 
+    /**
+     * Todas as linhas da tabela, descartando filtros já montados.
+     *
+     * @return array<int, object>
+     * @throws RuntimeException Em erro do banco.
+     */
     public function all()
     {
         return $this->newQuery()->get();
     }
 
+    /**
+     * Busca pela chave primária (descarta filtros já montados; mantém withTrashed()).
+     *
+     * @param int|string $id Convertido para int.
+     * @return object|null
+     */
     public function find($id)
     {
+        $comExcluidos = $this->withTrashed;
+
         $this->newQuery();
+        $this->withTrashed = $comExcluidos;
 
         $this->where($this->primaryKey, (int) $id);
 
         return $this->first();
     }
 
+    /**
+     * Como find(), mas lança se não encontrar.
+     *
+     * @param int|string $id Convertido para int.
+     * @return object
+     * @throws RuntimeException Código 404 se o registro não existir.
+     */
     public function findOrFail($id)
     {
         $registro = $this->find($id);
@@ -1128,6 +1566,13 @@ class OrmBase
         return $registro;
     }
 
+    /**
+     * Primeira linha em que a coluna é igual ao valor (descarta filtros já montados).
+     *
+     * @param string $coluna
+     * @param mixed $valor
+     * @return object|null
+     */
     public function findBy($coluna, $valor)
     {
         $this->newQuery();
@@ -1137,6 +1582,13 @@ class OrmBase
         return $this->first();
     }
 
+    /**
+     * Valor de uma coluna da primeira linha, ou null.
+     *
+     * @param string $coluna
+     * @return mixed Valor do banco (normalmente string) ou null.
+     * @throws RuntimeException Em erro do banco.
+     */
     public function value($coluna)
     {
         $this->select([$coluna]);
@@ -1148,6 +1600,16 @@ class OrmBase
         }, 'Erro ao obter valor da coluna ' . $coluna);
     }
 
+    /**
+     * Lista os valores de uma coluna. Com $colunaChave devolve [chave => valor].
+     *
+     * @param string $coluna
+     * @param string|null $colunaChave Coluna usada como chave do array.
+     * @return array<int|string, mixed>
+     * @throws RuntimeException Em erro do banco.
+     *
+     * @example OrmTables::table('#__categorias')->pluck('titulo', 'id');
+     */
     public function pluck($coluna, $colunaChave = null)
     {
         $colunas = $colunaChave !== null
@@ -1169,6 +1631,12 @@ class OrmBase
         }, 'Erro ao executar pluck');
     }
 
+    /**
+     * Diz se a consulta devolve ao menos uma linha.
+     *
+     * @return bool
+     * @throws RuntimeException Em erro do banco.
+     */
     public function exists()
     {
         $this->select(['1']);
@@ -1180,9 +1648,23 @@ class OrmBase
         }, 'Erro ao verificar existência');
     }
 
+    /**
+     * Conta as linhas da consulta (COUNT).
+     *
+     * Com groupBy() ou having(), conta as linhas do resultado agrupado (os grupos), e $coluna é ignorada.
+     *
+     * @param string $coluna '*' ou uma coluna (não conta NULLs).
+     * @return int
+     * @throws RuntimeException Em erro do banco.
+     * @throws LogicException Se lockForUpdate() estiver ativo.
+     */
     public function count($coluna = '*')
     {
         $this->recusarLockEmAgregacao('count');
+
+        if (!empty($this->groups) || !empty($this->havings)) {
+            return $this->contarAgrupado();
+        }
 
         $this->selects = [
             'COUNT(' .
@@ -1199,26 +1681,86 @@ class OrmBase
         }, 'Erro ao contar registros');
     }
 
+    /**
+     * Conta as linhas de uma consulta com GROUP BY/HAVING: SELECT COUNT(*) FROM (consulta) AS contagem.
+     *
+     * Sem select(), a subconsulta seleciona só as colunas do GROUP BY (ou 1, se houver só HAVING).
+     *
+     * @return int
+     * @throws RuntimeException Em erro do banco.
+     */
+    protected function contarAgrupado()
+    {
+        if (empty($this->selects)) {
+            $this->selects = !empty($this->groups) ? $this->groups : ['1'];
+        }
+
+        // A ordem não muda a contagem e só pesa na subconsulta.
+        $this->orders = [];
+
+        return $this->executarEResetar(function () {
+            $subconsulta = (string) $this->montarQueryBase();
+
+            $this->prepararSelect(
+                'SELECT COUNT(*) AS total FROM (' . $subconsulta . ') ' . $this->db->quoteName('contagem')
+            );
+
+            return (int) $this->db->loadResult();
+        }, 'Erro ao contar registros');
+    }
+
+    /**
+     * Soma uma coluna.
+     *
+     * @param string $coluna
+     * @return float|null null se não houver linhas.
+     */
     public function sum($coluna)
     {
         return $this->agregar('SUM', $coluna);
     }
 
+    /**
+     * Média de uma coluna.
+     *
+     * @param string $coluna
+     * @return float|null null se não houver linhas.
+     */
     public function avg($coluna)
     {
         return $this->agregar('AVG', $coluna);
     }
 
+    /**
+     * Menor valor de uma coluna.
+     *
+     * @param string $coluna
+     * @return float|null null se não houver linhas.
+     */
     public function min($coluna)
     {
         return $this->agregar('MIN', $coluna);
     }
 
+    /**
+     * Maior valor de uma coluna.
+     *
+     * @param string $coluna
+     * @return float|null null se não houver linhas.
+     */
     public function max($coluna)
     {
         return $this->agregar('MAX', $coluna);
     }
 
+    /**
+     * Executa uma função de agregação sobre a coluna.
+     *
+     * @param string $funcao SUM, AVG, MIN ou MAX.
+     * @param string $coluna
+     * @return float|null
+     * @throws LogicException Se lockForUpdate() estiver ativo.
+     */
     protected function agregar($funcao, $coluna)
     {
         $this->recusarLockEmAgregacao(strtolower($funcao));
@@ -1241,6 +1783,16 @@ class OrmBase
         }, 'Erro ao calcular ' . $funcao);
     }
 
+    /**
+     * Pagina a consulta: conta o total e busca só a página pedida.
+     *
+     * @param int $porPagina Itens por página (mínimo 1).
+     * @param int $paginaAtual Página, a partir de 1.
+     * @return array{itens: array<int, object>, total: int, por_pagina: int, pagina_atual: int, total_paginas: int, paginacao: JPagination}
+     * @throws RuntimeException Em erro do banco.
+     *
+     * @example OrmTables::table('#__pedidos')->orderBy('id', 'DESC')->paginate(20, 2);
+     */
     public function paginate($porPagina = 15, $paginaAtual = 1)
     {
         $porPagina = max(1, (int) $porPagina);
@@ -1280,19 +1832,17 @@ class OrmBase
         ];
     }
 
-    /*
-     * Processa a consulta em lotes, sem carregar tudo na memória:
+    /**
+     * Processa a consulta em lotes, sem carregar tudo na memória.
      *
-     * PedidoModel::query()->where('status', 'pago')->chunk(500, function ($lote, $numeroDoLote) {
-     *     foreach ($lote as $pedido) { ... }
-     * });
+     * Retornar false no callback interrompe. Sem orderBy, ordena pela chave primária. A paginação é por
+     * OFFSET: se o callback alterar uma coluna usada no where, registros serão pulados (filtre por id > último).
      *
-     * Retornar false no callback interrompe. Sem orderBy, ordena pela
-     * chave primária para os lotes serem estáveis.
+     * @param int $tamanho Linhas por lote (mínimo 1).
+     * @param callable(array<int, object> $lote, int $numeroDoLote): mixed $callback Recebe o lote e o número dele (a partir de 1).
+     * @return int Quantidade de lotes processados.
      *
-     * Atenção: a paginação é por OFFSET. Se o callback alterar uma coluna
-     * usada no where (ex.: muda o status filtrado), registros serão
-     * pulados; nesse caso, filtre por id > último id processado.
+     * @example PedidoModel::query()->where('status', 'pago')->chunk(500, function ($lote, $n) { foreach ($lote as $p) { echo $p->id; } });
      */
     public function chunk($tamanho, callable $callback)
     {
@@ -1328,9 +1878,12 @@ class OrmBase
         return $numeroDoLote;
     }
 
-    /*
-     * Filtra colunas, preenche timestamps e converte os valores (json,
-     * bool) para gravar. Devolve [coluna => valor pronto para o banco].
+    /**
+     * Filtra colunas, preenche timestamps (UTC) e converte os valores (json, bool) para gravar.
+     *
+     * @param array<string, mixed> $dados
+     * @param bool $criando true preenche também createdAtColumn.
+     * @return array<string, mixed> [coluna => valor pronto para o banco].
      */
     protected function prepararDadosParaGravar(array $dados, $criando)
     {
@@ -1357,6 +1910,13 @@ class OrmBase
         return $dados;
     }
 
+    /**
+     * Acrescenta SET coluna = valor ao UPDATE.
+     *
+     * @param object $query Query de UPDATE do Joomla.
+     * @param array<string, mixed> $dados
+     * @return object O mesmo query.
+     */
     protected function aplicarSet($query, array $dados)
     {
         foreach ($dados as $coluna => $valor) {
@@ -1370,6 +1930,13 @@ class OrmBase
         return $query;
     }
 
+    /**
+     * Filtra o query pela chave primária.
+     *
+     * @param object $query Query do Joomla.
+     * @param int|string $id Convertido para int.
+     * @return object O mesmo query.
+     */
     protected function whereChavePrimaria($query, $id)
     {
         return $query->where(
@@ -1379,6 +1946,11 @@ class OrmBase
         );
     }
 
+    /**
+     * Query UPDATE da tabela.
+     *
+     * @return object Query do Joomla.
+     */
     protected function novaQueryUpdate()
     {
         return $this->db
@@ -1386,6 +1958,11 @@ class OrmBase
             ->update($this->db->quoteName($this->table));
     }
 
+    /**
+     * Query DELETE da tabela.
+     *
+     * @return object Query do Joomla.
+     */
     protected function novaQueryDelete()
     {
         return $this->db
@@ -1393,6 +1970,12 @@ class OrmBase
             ->delete($this->db->quoteName($this->table));
     }
 
+    /**
+     * Executa um UPDATE/DELETE/INSERT já montado.
+     *
+     * @param object $query Query do Joomla.
+     * @return int Linhas afetadas.
+     */
     protected function executarEscrita($query)
     {
         $this->db->setQuery($query);
@@ -1401,9 +1984,15 @@ class OrmBase
         return (int) $this->db->getAffectedRows();
     }
 
-    /*
-     * UPDATE/DELETE usando os where montados. Bloqueia a operação sem
-     * where (ver allowMassOperation()) e devolve as linhas afetadas.
+    /**
+     * UPDATE/DELETE usando os where montados. Bloqueia a operação sem where (ver allowMassOperation()).
+     *
+     * @param string $operacao Nome da operação, para a mensagem de erro.
+     * @param callable(): (object|null) $montarQuery Devolve o query (null = nada a fazer, devolve 0).
+     * @param string $mensagemErro Início da mensagem de erro.
+     * @return int Linhas afetadas.
+     * @throws LogicException Se não houver where e a operação em massa não foi liberada.
+     * @throws RuntimeException Em erro do banco.
      */
     protected function executarEscritaEmMassa($operacao, callable $montarQuery, $mensagemErro)
     {
@@ -1418,10 +2007,27 @@ class OrmBase
 
             $this->montarWheres($query);
 
+            // Mesma regra das leituras: com softDeletes, linhas já excluídas ficam de fora (salvo withTrashed()).
+            if ($this->softDeletes && !$this->withTrashed) {
+                $query->where($this->db->quoteName($this->deletedAtColumn) . ' IS NULL');
+            }
+
             return $this->executarEscrita($query);
         }, $mensagemErro);
     }
 
+    /**
+     * Insere um registro e devolve a linha criada.
+     *
+     * Só grava colunas existentes na tabela e permitidas por fillable/guarded; preenche timestamps.
+     * Devolve null se a tabela não tiver chave primária para reler o registro.
+     *
+     * @param array<string, mixed> $dados [coluna => valor].
+     * @return object|null Registro criado (com casts).
+     * @throws RuntimeException Em erro do banco.
+     *
+     * @example OrmTables::table('#__pedidos')->create(['cliente_id' => 5, 'total' => 99.9]);
+     */
     public function create(array $dados)
     {
         return $this->executar(function () use ($dados) {
@@ -1435,6 +2041,12 @@ class OrmBase
         }, 'Erro ao criar registro');
     }
 
+    /**
+     * INSERT via insertObject() do Joomla (MySQL).
+     *
+     * @param array<string, mixed> $dados
+     * @return int|string|null Id gerado.
+     */
     protected function inserirComInsertObject(array $dados)
     {
         $objeto = (object) $dados;
@@ -1448,10 +2060,11 @@ class OrmBase
         return $objeto->{$this->primaryKey};
     }
 
-    /*
-     * No PostgreSQL, o insertObject do Joomla descobre o id gerado
-     * procurando a sequence da coluna, o que falha em colunas IDENTITY.
-     * "INSERT ... RETURNING id" devolve o id em qualquer caso.
+    /**
+     * INSERT ... RETURNING id (PostgreSQL), que funciona também em colunas IDENTITY.
+     *
+     * @param array<string, mixed> $dados
+     * @return mixed Id gerado.
      */
     protected function inserirComReturning(array $dados)
     {
@@ -1474,6 +2087,13 @@ class OrmBase
         return $this->db->loadResult();
     }
 
+    /**
+     * Cria vários registros dentro de uma transação (tudo ou nada), um INSERT por linha.
+     *
+     * @param array<int, array<string, mixed>> $listaDeDados Uma lista de [coluna => valor].
+     * @return array<int, object|null> Registros criados, na ordem.
+     * @throws RuntimeException Em erro do banco (a transação é desfeita).
+     */
     public function createMany(array $listaDeDados)
     {
         return $this->executar(function () use ($listaDeDados) {
@@ -1492,19 +2112,19 @@ class OrmBase
         }, 'Erro ao criar múltiplos registros');
     }
 
-    /*
-     * Grava várias linhas num único INSERT multi-linha. Não relê os
-     * registros (não usa find), então funciona em tabela sem chave
-     * primária. Devolve o número de linhas gravadas.
+    /**
+     * Grava várias linhas num único INSERT multi-linha e devolve quantas foram gravadas.
      *
-     * Cada linha passa pelas mesmas regras do create() (colunas válidas,
-     * fillable, guarded, timestamps e casts). As colunas são a união das
-     * chaves de todas as linhas; a coluna ausente numa linha vai como NULL.
+     * Não relê os registros, então funciona em tabela sem chave primária. Cada linha segue as regras do
+     * create() (colunas válidas, fillable, guarded, timestamps, casts); as colunas são a união das
+     * chaves de todas as linhas e a ausente vai como NULL. Não abre transação nem divide a lista
+     * (lotes enormes podem passar do max_allowed_packet do MySQL).
      *
-     * Não abre transação: um INSERT único já é atômico, e a transação
-     * maior fica com quem chama. Também não divide a lista: lotes muito
-     * grandes podem passar do max_allowed_packet do MySQL (até 1000 linhas
-     * com 15 a 20 colunas fica bem abaixo do limite padrão).
+     * @param array<int, array<string, mixed>|object> $linhas Lista de linhas.
+     * @return int Linhas gravadas (0 para lista vazia).
+     * @throws RuntimeException Em erro do banco.
+     *
+     * @example OrmTables::table('#__logs')->insertMany([['msg' => 'a'], ['msg' => 'b']]);
      */
     public function insertMany(array $linhas)
     {
@@ -1560,6 +2180,13 @@ class OrmBase
         }, 'Erro ao gravar registros em lote');
     }
 
+    /**
+     * Devolve o primeiro registro que atende às condições ou cria um com condições + dados adicionais.
+     *
+     * @param array<string, mixed> $condicoes [coluna => valor] para procurar (e gravar, se criar).
+     * @param array<string, mixed> $dadosAdicionais Colunas extras gravadas só na criação.
+     * @return object|null
+     */
     public function firstOrCreate(
         array $condicoes,
         array $dadosAdicionais = []
@@ -1581,6 +2208,13 @@ class OrmBase
         );
     }
 
+    /**
+     * Atualiza o primeiro registro que atende às condições ou cria um novo com condições + dados.
+     *
+     * @param array<string, mixed> $condicoes [coluna => valor] para procurar.
+     * @param array<string, mixed> $dados Colunas a gravar.
+     * @return object|null Registro atualizado ou criado.
+     */
     public function updateOrCreate(array $condicoes, array $dados)
     {
         $this->newQuery();
@@ -1603,6 +2237,18 @@ class OrmBase
         );
     }
 
+    /**
+     * Atualiza um registro pela chave primária e devolve a linha atualizada.
+     *
+     * Só grava colunas permitidas; preenche updatedAtColumn quando timestamps está ligado.
+     *
+     * @param int|string $id Chave primária.
+     * @param array<string, mixed> $dados [coluna => valor].
+     * @return object|null
+     * @throws RuntimeException Em erro do banco.
+     *
+     * @example OrmTables::table('#__pedidos')->update(10, ['status' => 'pago']);
+     */
     public function update($id, array $dados)
     {
         return $this->executar(function () use ($id, $dados) {
@@ -1618,6 +2264,19 @@ class OrmBase
         }, 'Erro ao atualizar registro');
     }
 
+    /**
+     * UPDATE em todas as linhas que atendem aos where montados.
+     *
+     * Com softDeletes, linhas já excluídas ficam de fora; use withTrashed() para incluí-las.
+     * Sem where lança LogicException, a menos que allowMassOperation() tenha sido chamado.
+     *
+     * @param array<string, mixed> $dados [coluna => valor].
+     * @return int Linhas afetadas.
+     * @throws LogicException Se não houver where e a operação em massa não foi liberada.
+     * @throws RuntimeException Em erro do banco.
+     *
+     * @example OrmTables::table('#__pedidos')->where('status', 'novo')->updateWhere(['status' => 'pago']);
+     */
     public function updateWhere(array $dados)
     {
         return $this->executarEscritaEmMassa('updateWhere', function () use ($dados) {
@@ -1629,6 +2288,15 @@ class OrmBase
         }, 'Erro ao atualizar registros');
     }
 
+    /**
+     * Soma (ou subtrai, se negativo) uma quantidade na coluna de um registro, direto no banco.
+     *
+     * @param int|string $id Chave primária.
+     * @param string $coluna
+     * @param int $quantidade Pode ser negativa.
+     * @param string $verbo 'incrementar' ou 'decrementar', para a mensagem de erro.
+     * @return object|null Registro atualizado.
+     */
     protected function somarNaColuna($id, $coluna, $quantidade, $verbo)
     {
         return $this->executar(function () use ($id, $coluna, $quantidade) {
@@ -1646,16 +2314,38 @@ class OrmBase
         }, 'Erro ao ' . $verbo . ' coluna ' . $coluna);
     }
 
+    /**
+     * Soma na coluna de um registro (UPDATE coluna = coluna + n).
+     *
+     * @param int|string $id Chave primária.
+     * @param string $coluna
+     * @param int $quantidade
+     * @return object|null Registro atualizado.
+     */
     public function increment($id, $coluna, $quantidade = 1)
     {
         return $this->somarNaColuna($id, $coluna, (int) $quantidade, 'incrementar');
     }
 
+    /**
+     * Subtrai da coluna de um registro (UPDATE coluna = coluna - n).
+     *
+     * @param int|string $id Chave primária.
+     * @param string $coluna
+     * @param int $quantidade
+     * @return object|null Registro atualizado.
+     */
     public function decrement($id, $coluna, $quantidade = 1)
     {
         return $this->somarNaColuna($id, $coluna, -(int) $quantidade, 'decrementar');
     }
 
+    /**
+     * Atualiza só updatedAtColumn do registro. Sem timestamps, apenas devolve o registro.
+     *
+     * @param int|string $id Chave primária.
+     * @return object|null
+     */
     public function touch($id)
     {
         if (!$this->timestamps) {
@@ -1665,8 +2355,10 @@ class OrmBase
         return $this->update($id, []);
     }
 
-    /*
-     * Com softDeletes, "excluir" é um UPDATE que preenche deleted_at.
+    /**
+     * Query de "exclusão": DELETE, ou UPDATE que preenche deletedAtColumn quando softDeletes está ligado.
+     *
+     * @return object Query do Joomla.
      */
     protected function novaQueryExclusao()
     {
@@ -1680,6 +2372,15 @@ class OrmBase
         );
     }
 
+    /**
+     * Exclui um registro pela chave primária (soft delete se softDeletes estiver ligado).
+     *
+     * Devolve true mesmo que nenhum registro tenha sido afetado.
+     *
+     * @param int|string $id Chave primária.
+     * @return bool
+     * @throws RuntimeException Em erro do banco.
+     */
     public function delete($id)
     {
         return $this->executar(function () use ($id) {
@@ -1691,6 +2392,16 @@ class OrmBase
         }, 'Erro ao excluir registro');
     }
 
+    /**
+     * Exclui todas as linhas que atendem aos where montados (soft delete se softDeletes estiver ligado).
+     *
+     * Com softDeletes, linhas já excluídas ficam de fora (a data de exclusão delas não muda); withTrashed() as inclui.
+     * Sem where lança LogicException, a menos que allowMassOperation() tenha sido chamado.
+     *
+     * @return int Linhas afetadas.
+     * @throws LogicException Se não houver where e a operação em massa não foi liberada.
+     * @throws RuntimeException Em erro do banco.
+     */
     public function deleteWhere()
     {
         return $this->executarEscritaEmMassa('deleteWhere', function () {
@@ -1698,6 +2409,13 @@ class OrmBase
         }, 'Erro ao excluir registros');
     }
 
+    /**
+     * Restaura um registro excluído com soft delete (deletedAtColumn volta a NULL).
+     * Sem softDeletes, apenas devolve o registro.
+     *
+     * @param int|string $id Chave primária.
+     * @return object|null
+     */
     public function restore($id)
     {
         if (!$this->softDeletes) {
@@ -1716,6 +2434,13 @@ class OrmBase
         }, 'Erro ao restaurar registro');
     }
 
+    /**
+     * Exclui definitivamente (DELETE de verdade), ignorando softDeletes.
+     *
+     * @param int|string $id Chave primária.
+     * @return bool
+     * @throws RuntimeException Em erro do banco.
+     */
     public function forceDelete($id)
     {
         return $this->executar(function () use ($id) {
@@ -1727,10 +2452,16 @@ class OrmBase
         }, 'Erro ao excluir definitivamente o registro');
     }
 
-    /*
-     * $opcoes é repassado ao DbTransactionHelper::run(). Por padrão não há
-     * retry; passe ['retries' => N] só se o callback puder ser reexecutado
-     * com segurança (sem e-mails, chamadas HTTP etc.).
+    /**
+     * Executa o callback em uma transação na conexão deste model (commit ao terminar, rollback se lançar).
+     *
+     * $opcoes é repassado ao DbTransactionHelper::run(). Por padrão não há retry; passe ['retries' => N]
+     * só se o callback puder ser reexecutado com segurança (sem e-mails, chamadas HTTP etc.).
+     *
+     * @param callable(static $orm): mixed $callback Recebe este model.
+     * @param array{retries?: int, audit_event?: string, context?: array<string, mixed>} $opcoes Opções do DbTransactionHelper::run() ('connection' é sempre a deste model).
+     * @return mixed O que o callback devolver.
+     * @throws RuntimeException Código 500, com a exceção original em getPrevious().
      */
     public function transaction(callable $callback, array $opcoes = [])
     {
@@ -1757,23 +2488,20 @@ class OrmBase
         }
     }
 
-    /*
-     * SQL escrito à mão, na conexão deste model, para o que o builder não
-     * cobre (CTE, UNION, subquery, função específica do banco etc.).
-     * Os valores vão SEMPRE em $bindings, nunca concatenados no SQL:
+    /**
+     * SQL escrito à mão, na conexão deste model, para o que o builder não cobre. Devolve todas as linhas.
      *
-     * $orm->raw('SELECT * FROM #__pedidos WHERE status = ? AND total > ?', ['pago', 100]);
-     * $orm->raw('SELECT * FROM #__pedidos WHERE id IN (:ids)', ['ids' => [1, 2, 3]]);
-     * $orm->rawExecute('UPDATE #__pedidos SET status = ? WHERE id = ?', ['pago', 10]);
+     * Os valores vão SEMPRE em $bindings. Placeholders posicionais (?) ou nomeados (:nome), sem misturar.
+     * Array vira lista para IN (vazio lança); null vira NULL, bool 1/0, DateTimeInterface 'Y-m-d H:i:s'.
+     * #__ vira o prefixo do Joomla. Não usa os where/select/join montados nem aplica casts.
      *
-     * - Placeholders posicionais (?) ou nomeados (:nome), sem misturar.
-     * - Array vira lista separada por vírgula (para IN); array vazio lança exceção.
-     * - null vira NULL, bool vira 1/0, int/float vão sem aspas (servem em
-     *   LIMIT), DateTimeInterface vira 'Y-m-d H:i:s', o resto passa por quote().
-     * - ? e :nome dentro de strings, identificadores entre aspas/crases e
-     *   comentários são ignorados; :: (cast do PostgreSQL) também.
-     * - #__ é trocado pelo prefixo do Joomla, como no restante do ORM.
-     * - Não usa os where/select/join montados e não aplica casts.
+     * @param string $sql SQL com ? ou :nome.
+     * @param array<int|string, mixed> $bindings Valores dos placeholders.
+     * @return array<int, object>
+     * @throws InvalidArgumentException Se SQL/bindings forem inconsistentes.
+     * @throws RuntimeException Em erro do banco.
+     *
+     * @example $orm->raw('SELECT * FROM #__pedidos WHERE status = ? AND total > ?', ['pago', 100]);
      */
     public function raw($sql, array $bindings = [])
     {
@@ -1782,7 +2510,15 @@ class OrmBase
         });
     }
 
-    // Primeira linha (objeto) ou null. Não adiciona LIMIT: coloque no SQL.
+    /**
+     * Primeira linha (objeto) do SQL raw ou null. Não adiciona LIMIT: coloque no SQL.
+     *
+     * @param string $sql SQL com ? ou :nome.
+     * @param array<int|string, mixed> $bindings Valores dos placeholders.
+     * @return object|null
+     * @throws InvalidArgumentException Se SQL/bindings forem inconsistentes.
+     * @throws RuntimeException Em erro do banco.
+     */
     public function rawFirst($sql, array $bindings = [])
     {
         return $this->executarRaw($sql, $bindings, function () {
@@ -1790,7 +2526,15 @@ class OrmBase
         });
     }
 
-    // Primeira coluna da primeira linha, ou null.
+    /**
+     * Primeira coluna da primeira linha do SQL raw, ou null.
+     *
+     * @param string $sql SQL com ? ou :nome.
+     * @param array<int|string, mixed> $bindings Valores dos placeholders.
+     * @return mixed Valor do banco (normalmente string) ou null.
+     * @throws InvalidArgumentException Se SQL/bindings forem inconsistentes.
+     * @throws RuntimeException Em erro do banco.
+     */
     public function rawValue($sql, array $bindings = [])
     {
         return $this->executarRaw($sql, $bindings, function () {
@@ -1798,7 +2542,15 @@ class OrmBase
         });
     }
 
-    // INSERT/UPDATE/DELETE/DDL. Devolve as linhas afetadas.
+    /**
+     * Executa INSERT/UPDATE/DELETE/DDL em SQL raw.
+     *
+     * @param string $sql SQL com ? ou :nome.
+     * @param array<int|string, mixed> $bindings Valores dos placeholders.
+     * @return int Linhas afetadas.
+     * @throws InvalidArgumentException Se SQL/bindings forem inconsistentes.
+     * @throws RuntimeException Em erro do banco.
+     */
     public function rawExecute($sql, array $bindings = [])
     {
         return $this->executarRaw($sql, $bindings, function () {
@@ -1808,12 +2560,29 @@ class OrmBase
         });
     }
 
-    // SQL final com os bindings aplicados, sem executar. Útil para depurar.
+    /**
+     * SQL final com os bindings aplicados, sem executar. Útil para depurar.
+     *
+     * @param string $sql SQL com ? ou :nome.
+     * @param array<int|string, mixed> $bindings Valores dos placeholders.
+     * @return string
+     * @throws InvalidArgumentException Se SQL/bindings forem inconsistentes.
+     */
     public function rawSql($sql, array $bindings = [])
     {
         return $this->aplicarBindings($sql, $bindings);
     }
 
+    /**
+     * Aplica os bindings, prepara o SQL no driver e chama $carregar para ler o resultado.
+     *
+     * @param string $sql
+     * @param array<int|string, mixed> $bindings
+     * @param callable(): mixed $carregar Lê o resultado (loadObjectList, loadResult...).
+     * @return mixed
+     * @throws InvalidArgumentException Se SQL/bindings forem inconsistentes.
+     * @throws RuntimeException Em erro do banco.
+     */
     protected function executarRaw($sql, array $bindings, callable $carregar)
     {
         $sql = $this->aplicarBindings($sql, $bindings);
@@ -1831,6 +2600,14 @@ class OrmBase
         }
     }
 
+    /**
+     * Troca ? e :nome pelos valores escapados, ignorando strings, identificadores, comentários e '::'.
+     *
+     * @param string $sql
+     * @param array<int|string, mixed> $bindings
+     * @return string SQL final.
+     * @throws InvalidArgumentException Se o SQL for vazio, misturar estilos ou faltar/sobrar binding.
+     */
     protected function aplicarBindings($sql, array $bindings)
     {
         $sql = trim((string) $sql);
@@ -1948,9 +2725,14 @@ class OrmBase
         return $resultado;
     }
 
-    /*
-     * Posição da aspa que fecha o literal aberto em $inicio. Aceita aspa
-     * duplicada ('') e, em strings, escape com barra (\') do MySQL.
+    /**
+     * Posição da aspa que fecha o literal aberto em $inicio (aceita aspa duplicada e escape com barra).
+     *
+     * @param string $sql
+     * @param int $inicio Posição da aspa de abertura.
+     * @param string $aspa ', " ou `.
+     * @return int
+     * @throws InvalidArgumentException Se a aspa não for fechada.
      */
     protected function fimDoLiteral($sql, $inicio, $aspa)
     {
@@ -1979,6 +2761,15 @@ class OrmBase
         );
     }
 
+    /**
+     * Converte um binding do SQL raw em literal: array vira lista, int/float vão sem aspas,
+     * DateTimeInterface vira 'Y-m-d H:i:s', o resto passa por valorSql().
+     *
+     * @param mixed $valor
+     * @param string $placeholder Nome do placeholder, para a mensagem de erro.
+     * @return string
+     * @throws InvalidArgumentException Para array vazio, array aninhado ou objeto sem __toString.
+     */
     protected function valorSqlRaw($valor, $placeholder)
     {
         if (is_array($valor)) {
@@ -2017,23 +2808,21 @@ class OrmBase
         return $this->valorSql(is_object($valor) ? (string) $valor : $valor);
     }
 
-     /**
-     * Remove todos os registros da tabela e reinicia o auto incremento.
-     *
-     * ATENÇÃO:
-     * - TRUNCATE TABLE é destrutivo.
-     * - Em MySQL, executa commit implícito: não volta com rollback e
-     *   confirma a transação que estiver aberta.
-     * - Em PostgreSQL, é transacional e reinicia o id (RESTART IDENTITY).
-     * - Não deve ser tratado como operação com rollback.
-     *
-     * @param bool $confirmar Deve ser obrigatoriamente true.
-     *
-     * @return array
-     *
-     * @throws InvalidArgumentException
-     * @throws RuntimeException
-     */
+        /**
+         * Remove todos os registros da tabela e reinicia o auto incremento.
+         *
+         * ATENÇÃO:
+         * - TRUNCATE TABLE é destrutivo.
+         * - Em MySQL, executa commit implícito: não volta com rollback e
+         *   confirma a transação que estiver aberta.
+         * - Em PostgreSQL, é transacional e reinicia o id (RESTART IDENTITY).
+         * - Não deve ser tratado como operação com rollback.
+         *
+         * @param bool $confirmar Deve ser obrigatoriamente true.
+         * @return array{success: bool, tabela: string, registros_removidos_estimados: int}
+         * @throws InvalidArgumentException Se $confirmar não for true ou o nome da tabela for inválido.
+         * @throws RuntimeException Se a tabela não existir ou o banco falhar.
+         */
         public function truncate($confirmar = false)
         {
             if ($confirmar !== true) {

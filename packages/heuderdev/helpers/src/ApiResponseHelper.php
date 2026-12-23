@@ -2,40 +2,100 @@
 
 defined('_JEXEC') or die;
 
+/**
+ * Respostas padronizadas para JSON e páginas HTML: status HTTP correto, erros por campo e formato fixo.
+ *
+ * Em requisição JSON (format=json, XMLHttpRequest, Accept ou corpo JSON) envia o JSON e encerra a aplicação.
+ * Em requisição de página enfileira a mensagem do Joomla e redireciona se houver URL. Os métodos de resposta
+ * devolvem o array enviado apenas quando a aplicação não é encerrada.
+ *
+ * @see docs/api-response-helper.html
+ */
 class ApiResponseHelper
 {
+    /**
+     * @var string Valor de status "sucesso" no campo status da resposta.
+     */
     const STATUS_SUCCESS = 'sucesso';
 
+    /**
+     * @var string Valor de status "erro" no campo status da resposta.
+     */
     const STATUS_ERROR = 'erro';
 
+    /**
+     * @var string Valor de status "aviso" no campo status da resposta.
+     */
     const STATUS_WARNING = 'aviso';
 
+    /**
+     * @var string Valor de status "info" no campo status da resposta.
+     */
     const STATUS_INFO = 'info';
 
+    /**
+     * @var int Código HTTP 200.
+     */
     const HTTP_OK = 200;
 
+    /**
+     * @var int Código HTTP 201.
+     */
     const HTTP_CREATED = 201;
 
+    /**
+     * @var int Código HTTP 204.
+     */
     const HTTP_NO_CONTENT = 204;
 
+    /**
+     * @var int Código HTTP 400.
+     */
     const HTTP_BAD_REQUEST = 400;
 
+    /**
+     * @var int Código HTTP 401.
+     */
     const HTTP_UNAUTHORIZED = 401;
 
+    /**
+     * @var int Código HTTP 403.
+     */
     const HTTP_FORBIDDEN = 403;
 
+    /**
+     * @var int Código HTTP 404.
+     */
     const HTTP_NOT_FOUND = 404;
 
+    /**
+     * @var int Código HTTP 405.
+     */
     const HTTP_METHOD_NOT_ALLOWED = 405;
 
+    /**
+     * @var int Código HTTP 409.
+     */
     const HTTP_CONFLICT = 409;
 
+    /**
+     * @var int Código HTTP 422.
+     */
     const HTTP_UNPROCESSABLE_ENTITY = 422;
 
+    /**
+     * @var int Código HTTP 429.
+     */
     const HTTP_TOO_MANY_REQUESTS = 429;
 
+    /**
+     * @var int Código HTTP 500.
+     */
     const HTTP_INTERNAL_SERVER_ERROR = 500;
 
+    /**
+     * @var int Código HTTP 503.
+     */
     const HTTP_SERVICE_UNAVAILABLE = 503;
 
     private static $defaultRedirect = null;
@@ -543,10 +603,13 @@ class ApiResponseHelper
         return $payload;
     }
 
-    /*
-     * URL para onde as respostas HTML (não JSON) redirecionam depois de
-     * registrar a mensagem. Pode ser trocada por resposta com a opção
-     * 'redirect'. Vazio desliga.
+    /**
+     * Define a URL para onde as respostas HTML (não JSON) redirecionam depois de registrar a mensagem.
+     *
+     * Pode ser trocada por resposta com a opção 'redirect'. Vazio desliga o redirecionamento padrão.
+     *
+     * @param string $url URL do próprio site (URL externa é bloqueada, salvo 'allow_external_redirect').
+     * @return void
      */
     public static function setDefaultRedirect($url)
     {
@@ -555,16 +618,36 @@ class ApiResponseHelper
         self::$defaultRedirect = $url === '' ? null : $url;
     }
 
+    /**
+     * Define se a aplicação é encerrada depois de enviar uma resposta JSON (padrão: true).
+     *
+     * @param bool $close false para continuar a execução depois de responder.
+     * @return void
+     */
     public static function setCloseApplication($close)
     {
         self::$closeApplication = (bool) $close;
     }
 
+    /**
+     * Liga ou desliga o registro em log dos erros enviados pelo helper (padrão: ligado).
+     *
+     * @param bool $logErrors
+     * @return void
+     */
     public static function setLogErrors($logErrors)
     {
         self::$logErrors = (bool) $logErrors;
     }
 
+    /**
+     * Troca a categoria usada nos logs do helper (padrão: 'api_response').
+     *
+     * Valor vazio é ignorado.
+     *
+     * @param string $category
+     * @return void
+     */
     public static function setLogCategory($category)
     {
         $category = trim((string) $category);
@@ -574,11 +657,34 @@ class ApiResponseHelper
         }
     }
 
+    /**
+     * Informa se a requisição atual espera JSON.
+     *
+     * Verdadeiro com format=json, X-Requested-With: XMLHttpRequest, Accept com application/json ou corpo enviado como JSON.
+     *
+     * @return bool
+     */
     public static function isJson()
     {
         return self::isJsonRequest();
     }
 
+    /**
+     * Sucesso genérico (HTTP 200, status 'sucesso').
+     *
+     * Opções ($options): 'http_status' (int), 'json' (bool, força JSON ou HTML em vez de detectar), 'close' (bool, encerra a
+     * aplicação após o JSON; padrão de setCloseApplication()), 'headers' (array<string, string>), 'meta' (array<string, mixed>),
+     * 'redirect' (string|false, só em resposta HTML), 'allow_external_redirect' (bool), 'log' (bool, só em erros).
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param mixed                $data    Dados da resposta (array, objeto, lista, valor).
+     * @param array<string, mixed> $options Opções da resposta (veja abaixo).
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     *
+     * @example return ApiResponseHelper::success('Produto salvo.', $produto);
+     */
     public static function success($message = 'Operação realizada com sucesso.', $data = null, array $options = array())
     {
         return self::respond(
@@ -594,6 +700,19 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Sucesso de criação (HTTP 201).
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param mixed                $data    Dados da resposta.
+     * @param array<string, mixed> $options Mesmas opções de success(); 'http_status' é forçado a 201.
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     *
+     * @example return ApiResponseHelper::created('Pedido criado.', $pedido);
+     */
     public static function created($message = 'Registro criado com sucesso.', $data = null, array $options = array())
     {
         $options['http_status'] = self::HTTP_CREATED;
@@ -605,6 +724,17 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Sucesso de atualização (HTTP 200).
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param mixed                $data    Dados da resposta.
+     * @param array<string, mixed> $options Mesmas opções de success().
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     */
     public static function updated($message = 'Registro atualizado com sucesso.', $data = null, array $options = array())
     {
         return self::success(
@@ -614,6 +744,17 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Sucesso de exclusão (HTTP 200).
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param mixed                $data    Dados da resposta.
+     * @param array<string, mixed> $options Mesmas opções de success().
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     */
     public static function deleted($message = 'Registro excluído com sucesso.', $data = null, array $options = array())
     {
         return self::success(
@@ -623,6 +764,17 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Resposta informativa: success true, status 'info' (mensagem do tipo notice em HTML).
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param mixed                $data    Dados da resposta.
+     * @param array<string, mixed> $options Mesmas opções de success().
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     */
     public static function info($message, $data = null, array $options = array())
     {
         return self::respond(
@@ -638,6 +790,17 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Operação concluída com aviso: success true, status 'aviso' (mensagem do tipo warning em HTML).
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param mixed                $data    Dados da resposta.
+     * @param array<string, mixed> $options Mesmas opções de success().
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     */
     public static function warning($message, $data = null, array $options = array())
     {
         return self::respond(
@@ -653,6 +816,20 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Resposta de erro (HTTP 400 por padrão, success false, status 'erro'), registrada em log por padrão.
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem; se vazia usa o primeiro erro de $errors.
+     * @param mixed                $data    Dados extras da resposta.
+     * @param mixed                $errors  Erros por campo: array<string, string|string[]>, lista de textos (vira '_general') ou string.
+     * @param array<string, mixed> $options Mesmas opções de success(); 'log' => false desliga o log deste erro.
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     *
+     * @example return ApiResponseHelper::error('Falha ao salvar.', null, array('email' => 'Inválido'));
+     */
     public static function error($message = 'Não foi possível concluir a operação.', $data = null, array $errors = array(), array $options = array())
     {
         $options['log'] = isset($options['log'])
@@ -672,6 +849,19 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Erro de validação (HTTP 422 por padrão, sem log por padrão).
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param array<string, mixed> $errors  Erros por campo (campo => mensagem ou lista de mensagens).
+     * @param string               $message Mensagem geral.
+     * @param array<string, mixed> $options Mesmas opções de success(); 'log' => true liga o log.
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     *
+     * @example return ApiResponseHelper::validationError($validacao['errors']);
+     */
     public static function validationError(
     array $errors,
     $message = 'Corrija os campos informados.',
@@ -698,6 +888,17 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Erro HTTP 400.
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param mixed                $data    Dados extras da resposta.
+     * @param array<string, mixed> $options Mesmas opções de error().
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     */
     public static function badRequest($message = 'Requisição inválida.', $data = null, array $options = array())
     {
         $options['http_status'] = self::HTTP_BAD_REQUEST;
@@ -710,6 +911,16 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Erro HTTP 401 (não autenticado).
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param array<string, mixed> $options Mesmas opções de error().
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     */
     public static function unauthorized($message = 'Usuário não autenticado.', array $options = array())
     {
         $options['http_status'] = self::HTTP_UNAUTHORIZED;
@@ -722,6 +933,16 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Erro HTTP 403 (sem permissão).
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param array<string, mixed> $options Mesmas opções de error().
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     */
     public static function forbidden($message = 'Você não possui permissão para esta operação.', array $options = array())
     {
         $options['http_status'] = self::HTTP_FORBIDDEN;
@@ -734,6 +955,16 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Erro HTTP 404 (não encontrado).
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param array<string, mixed> $options Mesmas opções de error().
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     */
     public static function notFound($message = 'Registro não encontrado.', array $options = array())
     {
         $options['http_status'] = self::HTTP_NOT_FOUND;
@@ -746,6 +977,16 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Erro HTTP 405 (método não permitido).
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param array<string, mixed> $options Mesmas opções de error().
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     */
     public static function methodNotAllowed($message = 'Método de requisição não permitido.', array $options = array())
     {
         $options['http_status'] = self::HTTP_METHOD_NOT_ALLOWED;
@@ -758,6 +999,17 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Erro HTTP 409.
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param mixed                $data    Dados extras da resposta.
+     * @param array<string, mixed> $options Mesmas opções de error().
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     */
     public static function conflict($message = 'A operação não pode ser concluída devido a um conflito de dados.', $data = null, array $options = array())
     {
         $options['http_status'] = self::HTTP_CONFLICT;
@@ -770,9 +1022,15 @@ class ApiResponseHelper
         );
     }
 
-    /*
-     * $options['retry_after']: segundos até poder tentar de novo
-     * (cabeçalho Retry-After).
+    /**
+     * Erro HTTP 429 (muitas requisições).
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param array<string, mixed> $options Mesmas opções de error(); 'retry_after' (int, segundos) envia o cabeçalho Retry-After.
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
      */
     public static function tooManyRequests($message = 'Muitas tentativas. Aguarde alguns instantes e tente novamente.', array $options = array())
     {
@@ -793,6 +1051,16 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Erro HTTP 503 (serviço indisponível).
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param string               $message Mensagem para o usuário.
+     * @param array<string, mixed> $options Mesmas opções de error().
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     */
     public static function serviceUnavailable($message = 'Serviço temporariamente indisponível.', array $options = array())
     {
         $options['http_status'] = self::HTTP_SERVICE_UNAVAILABLE;
@@ -805,6 +1073,19 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Resposta de erro HTTP 500 para uma exceção: registra o erro completo no log e envia só a mensagem pública.
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param Throwable             $error         Exceção capturada.
+     * @param string               $publicMessage Mensagem segura para o usuário.
+     * @param array<string, mixed> $options       Mesmas opções de error(); 'log_category' (string) e 'context' (array) vão para o log. Com JDEBUG ligado a resposta traz meta.debug (tipo, mensagem, arquivo, linha).
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     *
+     * @example return ApiResponseHelper::exception($e);
+     */
     public static function exception(Throwable $error, $publicMessage = 'Ocorreu um erro interno ao processar a solicitação.', array $options = array())
     {
         try {
@@ -858,10 +1139,19 @@ class ApiResponseHelper
         );
     }
 
-    /*
-     * Resposta de listagem a partir do resultado de OrmBase::paginate():
-     * os itens vão em 'data' e os números da paginação em
-     * 'meta.paginacao'. O objeto JPagination é descartado.
+    /**
+     * Resposta de listagem a partir do resultado de OrmBase::paginate().
+     *
+     * Os itens vão em 'data' e os números da paginação em 'meta.paginacao' (total, por_pagina, pagina_atual, total_paginas).
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param array{itens?: mixed, total?: int, por_pagina?: int, pagina_atual?: int, total_paginas?: int} $result Resultado de paginate(); o objeto JPagination é descartado.
+     * @param string               $message Mensagem para o usuário.
+     * @param array<string, mixed> $options Mesmas opções de success().
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     *
+     * @example return ApiResponseHelper::paginated($resultado, 'Pedidos carregados.');
      */
     public static function paginated(array $result, $message = 'Registros carregados.', array $options = array())
     {
@@ -885,6 +1175,19 @@ class ApiResponseHelper
         );
     }
 
+    /**
+     * Responde a partir do resultado de ValidationHelper: sucesso se 'valid' for true, senão erro 422.
+     *
+     * Em requisição JSON envia a resposta e encerra a aplicação ($app->close()), salvo 'close' => false ou
+     * setCloseApplication(false); nesses casos, e em resposta HTML sem redirecionamento, devolve o array da resposta.
+     *
+     * @param array{valid?: bool, errors?: array<string, string[]>, first_error?: string|null} $validation Resultado da validação.
+     * @param string               $message Mensagem de erro (substituída por first_error, se houver).
+     * @param array<string, mixed> $options Opções de success() mais 'success_message' (string) e 'data' (mixed) usados no sucesso.
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, errors: array<string, string[]>, request_id: string, meta?: array<string, mixed>}
+     *
+     * @example return ApiResponseHelper::fromValidation(ValidationHelper::validate($dados, $regras));
+     */
     public static function fromValidation(array $validation, $message = 'Corrija os campos informados.', array $options = array())
     {
         if (

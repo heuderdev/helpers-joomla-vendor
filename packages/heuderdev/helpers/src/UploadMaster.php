@@ -9,15 +9,24 @@ if (!class_exists('PlatformHelper', false)) {
     require_once __DIR__ . '/PlatformHelper.php';
 }
 
-/*
- * Erro com mensagem segura para mostrar ao usuário ("A extensão do
- * arquivo não é permitida", "O arquivo excede 5 MB"). Outros erros (do
- * PHP, do sistema de arquivos) ficam só no log.
+/**
+ * Erro com mensagem segura para mostrar ao usuário ("A extensão do arquivo não é permitida", "O arquivo excede 5 MB").
+ * Outros erros (do PHP, do sistema de arquivos) ficam só no log.
  */
 class UploadMasterException extends RuntimeException
 {
 }
 
+/**
+ * Recebe uploads de formulários e os grava com segurança: confere tamanho, extensão e tipo real (MIME) do conteúdo.
+ *
+ * Também copia, move, exclui, gera miniaturas, entrega arquivos por stream (com Range) e limpa pastas vazias.
+ * Tudo fica preso ao diretório base (padrão: raiz do site). Os métodos devolvem o envelope
+ * `array{success: bool, status: string, mensagem: string, data: array, errors: array}`; na falha, `errors['_general']`
+ * traz o motivo. Exceções: exists() e stream() devolvem bool; setThrowExceptions(true) faz os erros serem lançados.
+ *
+ * @see docs/upload-master.html
+ */
 class UploadMaster
 {
     private static $logCategory = 'upload_master';
@@ -1447,6 +1456,15 @@ class UploadMaster
         return $result;
     }
 
+    /**
+     * Define o diretório base de todas as operações (caminho relativo é resolvido a partir da raiz do site).
+     *
+     * @param string $directory Diretório base, absoluto ou relativo à raiz do site.
+     * @return bool true se definiu; false em erro (ou lança com setThrowExceptions(true)).
+     * @throws Throwable Só com setThrowExceptions(true).
+     *
+     * @example UploadMaster::setBaseDirectory('media/com_loja/uploads');
+     */
     public static function setBaseDirectory($directory)
     {
         try {
@@ -1470,11 +1488,23 @@ class UploadMaster
         }
     }
 
+    /**
+     * Diretório base atual (o definido por setBaseDirectory() ou a raiz do site).
+     *
+     * @return string Caminho absoluto.
+     */
     public static function getBaseDirectory()
     {
         return self::baseDirectory();
     }
 
+    /**
+     * Tamanho máximo, em bytes, aceito por arquivo (padrão 50 MB); pode ser sobrescrito por chamada com 'max_size'.
+     *
+     * @param int $bytes Bytes; maior que zero.
+     * @return void
+     * @throws UploadMasterException Se for menor ou igual a zero.
+     */
     public static function setMaxFileSize($bytes)
     {
         $bytes = (int) $bytes;
@@ -1488,6 +1518,13 @@ class UploadMaster
         self::$maxFileSize = $bytes;
     }
 
+    /**
+     * Substitui a lista de extensões aceitas (em minúsculas, sem ponto). Extensões executáveis continuam sempre recusadas.
+     *
+     * @param string[] $extensions Ex.: ['jpg', 'png', 'pdf'].
+     * @return void
+     * @throws UploadMasterException Se a lista estiver vazia.
+     */
     public static function setAllowedExtensions(array $extensions)
     {
         if (empty($extensions)) {
@@ -1510,6 +1547,13 @@ class UploadMaster
         );
     }
 
+    /**
+     * Substitui a lista de tipos MIME aceitos.
+     *
+     * @param string[] $mimes Ex.: ['image/jpeg', 'application/pdf'].
+     * @return void
+     * @throws UploadMasterException Se a lista estiver vazia.
+     */
     public static function setAllowedMimes(array $mimes)
     {
         if (empty($mimes)) {
@@ -1534,13 +1578,18 @@ class UploadMaster
         self::$customAllowedMimes = self::$allowedMimes;
     }
 
-    /*
+    /**
      * Define ou amplia os tipos reais aceitos para extensões:
-     *
      * UploadMaster::setMimeMap(array('mp3' => array('audio/mpeg')));
      *
      * Necessário ao liberar uma extensão que não está no mapa padrão.
      * Para .docx, .xlsx etc., 'ooxml:pasta/' aceita o ZIP que contém a pasta.
+     *
+     * @param array<string, string|string[]> $map Extensão => MIME(s) aceitos para ela.
+     * @param bool $replace true substitui os MIMEs já mapeados; false (padrão) acrescenta.
+     * @return void
+     *
+     * @example UploadMaster::setMimeMap(['mp3' => ['audio/mpeg']]);
      */
     public static function setMimeMap(array $map, $replace = false)
     {
@@ -1560,18 +1609,25 @@ class UploadMaster
         }
     }
 
-    /*
+    /**
      * Cria (padrão) ou não um index.html vazio nas pastas novas.
+     *
+     * @param bool $create false desliga a criação do index.html.
+     * @return void
      */
     public static function setCreateIndexFiles($create)
     {
         self::$createIndexFiles = (bool) $create;
     }
 
-    /*
-     * Maior arquivo que pode ser enviado de fato: o menor entre o limite
-     * do helper e os limites do PHP (upload_max_filesize e
-     * post_max_size). Use para informar o usuário antes do envio.
+    /**
+     * Maior arquivo que pode ser enviado de fato: o menor entre o limite do helper e os limites do PHP
+     * (upload_max_filesize e post_max_size). Use para informar o usuário antes do envio.
+     *
+     * @param int|null $maxSize Limite do helper em bytes; null usa o de setMaxFileSize().
+     * @return int Bytes.
+     *
+     * @example echo UploadMaster::formatBytes(UploadMaster::maxUploadSize());
      */
     public static function maxUploadSize($maxSize = null)
     {
@@ -1611,9 +1667,13 @@ class UploadMaster
         return (int) $number;
     }
 
-    /*
-     * Só os dados que podem ir para o navegador: sem o caminho absoluto
-     * nem o diretório base do servidor.
+    /**
+     * Só os dados que podem ir para o navegador: sem o caminho absoluto nem o diretório base do servidor.
+     *
+     * Mantém: file_name, original_name, relative_path, url, extension, mime, size, size_formatted, width, height.
+     *
+     * @param array<string, mixed> $data O 'data' devolvido por upload(), info() etc.
+     * @return array<string, mixed> Subconjunto seguro de $data.
      */
     public static function publicData(array $data)
     {
@@ -1622,11 +1682,24 @@ class UploadMaster
         return array_intersect_key($data, array_flip($keys));
     }
 
+    /**
+     * Define se os métodos lançam exceções (true) ou devolvem o envelope com success = false (padrão).
+     *
+     * @param bool $throwExceptions true para lançar.
+     * @return void
+     */
     public static function setThrowExceptions($throwExceptions)
     {
         self::$throwExceptions = (bool) $throwExceptions;
     }
 
+    /**
+     * Formata bytes em texto legível (B, KB, MB, GB, TB).
+     *
+     * @param int|float|string $bytes Tamanho em bytes (negativo vira 0).
+     * @param int $precision Casas decimais.
+     * @return string Ex.: '1.5 MB'.
+     */
     public static function formatBytes($bytes, $precision = 2)
     {
         $bytes = max(0, (int) $bytes);
@@ -1656,11 +1729,20 @@ class UploadMaster
         $units[$power];
     }
 
-    /*
-     * $raw = true pula o isSafeFile() do Joomla, necessário para ZIP/RAR/GZ
-     * (ver InputHelper::file()). Seguro aqui porque upload() sempre recusa
-     * extensões executáveis e valida extensão, MIME e tamanho; restrinja
+    /**
+     * Lê o arquivo enviado num campo do formulário (name="documento" ou name="fotos[]").
+     *
+     * Campo múltiplo devolve a lista; com $index, um item dela. Devolve null se o campo não veio.
+     * $raw = true pula o isSafeFile() do Joomla, necessário para ZIP/RAR/GZ (ver InputHelper::file()). Seguro aqui
+     * porque upload() sempre recusa extensões executáveis e valida extensão, MIME e tamanho; restrinja
      * allowed_extensions/allowed_mimes ao que o formulário precisa.
+     *
+     * @param string $fieldName Nome do campo do formulário.
+     * @param int|string|null $index Posição na lista de um campo múltiplo; null devolve tudo.
+     * @param bool $raw true para não aplicar o filtro de segurança do Joomla.
+     * @return array|null Arquivo no formato de $_FILES (name, type, tmp_name, error, size), lista deles, ou null.
+     *
+     * @example $arquivo = UploadMaster::getFileFromInput('documento');
      */
     public static function getFileFromInput($fieldName, $index = null, $raw = false)
     {
@@ -1681,6 +1763,24 @@ class UploadMaster
         return null;
     }
 
+    /**
+     * Valida e grava um arquivo enviado (tamanho, extensão, MIME real, imagem) e devolve seus dados.
+     *
+     * Sem $fileName o nome é aleatório. O diretório de destino é criado se não existir; nome repetido ganha sufixo (_1, _2).
+     * Opções: 'base_directory' (string), 'max_size' (int, bytes), 'allowed_extensions' (string[]), 'allowed_mimes' (string[]),
+     * 'overwrite' (bool), 'prefix' (string, padrão 'arquivo'), 'keep_original_name' (bool), 'raw' (bool, ver getFileFromInput()),
+     * 'reencode_images' (bool, regrava a imagem), 'quality' (int 1-100, padrão 90).
+     * data traz também original_name, upload_name e image (dados da imagem, vazio se não for imagem).
+     *
+     * @param array $file Item no formato de $_FILES (name, type, tmp_name, error, size), de getFileFromInput().
+     * @param string $directory Pasta de destino, relativa ao diretório base.
+     * @param string|null $fileName Nome de destino (a extensão precisa ser a do arquivo enviado); null gera um nome.
+     * @param array{base_directory?: string|null, max_size?: int, allowed_extensions?: string[], allowed_mimes?: string[], overwrite?: bool, prefix?: string, keep_original_name?: bool, raw?: bool, reencode_images?: bool, quality?: int} $options Opções do upload.
+     * @return array{success: bool, status: string, mensagem: string, data: array{path?: string, relative_path?: string, site_relative_path?: string|null, url?: string, base_directory?: string, file_name?: string, extension?: string, mime?: string, size?: int, size_formatted?: string, created_at?: string, width?: int|null, height?: int|null, original_name?: string, upload_name?: string, image?: array}, errors: array<string, string[]>}
+     * @throws Throwable Só com setThrowExceptions(true).
+     *
+     * @example UploadMaster::upload($arquivo, 'contratos/2026', null, ['allowed_extensions' => ['pdf'], 'max_size' => 5 * 1024 * 1024]);
+     */
     public static function upload(array $file, $directory, $fileName = null, array $options = array())
     {
         try {
@@ -1834,6 +1934,17 @@ class UploadMaster
         }
     }
 
+    /**
+     * Envia vários arquivos com as mesmas opções de upload(); um erro não impede os demais.
+     *
+     * success só é true se todos foram enviados. Cada item de data.files é o envelope de upload() com a chave extra 'index'.
+     *
+     * @param array<int|string, array> $files Lista de arquivos no formato de $_FILES (de getFileFromInput() num campo múltiplo).
+     * @param string $directory Pasta de destino, relativa ao diretório base.
+     * @param array<string, mixed> $options Mesmas opções de upload().
+     * @return array{success: bool, status: string, mensagem: string, data: array{total?: int, success_count?: int, error_count?: int, files?: array<int, array>}, errors: array<string, string[]>}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function uploadMany(array $files, $directory, array $options = array())
     {
         $results = array();
@@ -1901,6 +2012,14 @@ class UploadMaster
         }
     }
 
+    /**
+     * Exclui um arquivo (nunca arquivos protegidos como configuration.php ou .htaccess); devolve os dados do arquivo excluído.
+     *
+     * @param string $pathOrRelativePath Caminho relativo ao diretório base (ou absoluto dentro dele).
+     * @param array{base_directory?: string|null} $options 'base_directory' (string).
+     * @return array{success: bool, status: string, mensagem: string, data: array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, mime: string, size: int, size_formatted: string, created_at: string, width?: int|null, height?: int|null}, errors: array<string, string[]>}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function delete($pathOrRelativePath, array $options = array())
     {
         try {
@@ -1939,6 +2058,13 @@ class UploadMaster
         }
     }
 
+    /**
+     * Indica se o arquivo existe e é permitido pelo helper. Nunca lança.
+     *
+     * @param string $pathOrRelativePath Caminho relativo ao diretório base (ou absoluto dentro dele).
+     * @param array{base_directory?: string|null} $options 'base_directory' (string).
+     * @return bool
+     */
     public static function exists($pathOrRelativePath, array $options = array())
     {
         try {
@@ -1957,6 +2083,16 @@ class UploadMaster
         }
     }
 
+    /**
+     * Dados do arquivo: caminho, URL, extensão, MIME, tamanho e, para imagens, largura e altura.
+     *
+     * @param string $pathOrRelativePath Caminho relativo ao diretório base (ou absoluto dentro dele).
+     * @param array{base_directory?: string|null} $options 'base_directory' (string).
+     * @return array{success: bool, status: string, mensagem: string, data: array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, mime: string, size: int, size_formatted: string, created_at: string, width?: int|null, height?: int|null}, errors: array<string, string[]>}
+     * @throws Throwable Só com setThrowExceptions(true).
+     *
+     * @example $r = UploadMaster::info('images/foto.jpg'); $url = $r['data']['url'];
+     */
     public static function info($pathOrRelativePath, array $options = array())
     {
         try {
@@ -1987,6 +2123,20 @@ class UploadMaster
         }
     }
 
+    /**
+     * Copia um arquivo para outra pasta (valida extensão e MIME como no upload).
+     *
+     * Opções: 'base_directory', 'source_base_directory', 'destination_base_directory' (string), 'allowed_extensions',
+     * 'allowed_mimes' (string[]), 'overwrite' (bool), 'prefix' (string), 'keep_original_name' (bool).
+     * data traz também 'source_path'.
+     *
+     * @param string $sourcePath Arquivo de origem.
+     * @param string $destinationDirectory Pasta de destino.
+     * @param string|null $destinationFileName Nome de destino (mesma extensão da origem); null gera um nome aleatório.
+     * @param array{base_directory?: string|null, source_base_directory?: string|null, destination_base_directory?: string|null, allowed_extensions?: string[], allowed_mimes?: string[], overwrite?: bool, prefix?: string, keep_original_name?: bool} $options Opções.
+     * @return array{success: bool, status: string, mensagem: string, data: array{path?: string, relative_path?: string, site_relative_path?: string|null, url?: string, base_directory?: string, file_name?: string, extension?: string, mime?: string, size?: int, size_formatted?: string, created_at?: string, width?: int|null, height?: int|null, source_path?: string}, errors: array<string, string[]>}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function copy($sourcePath, $destinationDirectory, $destinationFileName = null, array $options = array())
     {
         try {
@@ -2105,6 +2255,18 @@ class UploadMaster
         }
     }
 
+    /**
+     * Move um arquivo para outra pasta (valida extensão e MIME como no upload).
+     *
+     * Aceita as mesmas opções de copy(). data traz também 'source_path'.
+     *
+     * @param string $sourcePath Arquivo de origem.
+     * @param string $destinationDirectory Pasta de destino.
+     * @param string|null $destinationFileName Nome de destino (mesma extensão da origem); null gera um nome aleatório.
+     * @param array{base_directory?: string|null, source_base_directory?: string|null, destination_base_directory?: string|null, allowed_extensions?: string[], allowed_mimes?: string[], overwrite?: bool, prefix?: string, keep_original_name?: bool} $options Opções.
+     * @return array{success: bool, status: string, mensagem: string, data: array{path?: string, relative_path?: string, site_relative_path?: string|null, url?: string, base_directory?: string, file_name?: string, extension?: string, mime?: string, size?: int, size_formatted?: string, created_at?: string, width?: int|null, height?: int|null, source_path?: string}, errors: array<string, string[]>}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function move($sourcePath, $destinationDirectory, $destinationFileName = null, array $options = array())
     {
         try {
@@ -2223,14 +2385,22 @@ class UploadMaster
         }
     }
 
-    /*
-     * Miniatura de uma imagem existente.
+    /**
+     * Miniatura de uma imagem existente (exige a extensão GD).
      *
-     * Opções: crop (recorta para o tamanho exato), upscale (aumenta
-     * imagens menores que a caixa; padrão false), quality (1-100),
-     * format ('jpeg', 'png', 'webp': converte o formato), file_name,
-     * prefix, overwrite, base_directory, source_base_directory,
-     * destination_base_directory.
+     * Opções: crop (recorta para o tamanho exato), upscale (aumenta imagens menores que a caixa; padrão false),
+     * quality (1-100), format ('jpeg', 'png', 'webp' ou 'gif': converte o formato), file_name, prefix (padrão 'thumb'),
+     * overwrite, base_directory, source_base_directory, destination_base_directory. data traz também 'source_path' e 'crop'.
+     *
+     * @param string $pathOrRelativePath Imagem de origem.
+     * @param string $destinationDirectory Pasta onde a miniatura é gravada.
+     * @param int $width Largura máxima (ou exata, com crop) em pixels.
+     * @param int $height Altura máxima (ou exata, com crop) em pixels.
+     * @param array{crop?: bool, upscale?: bool, quality?: int, format?: string, file_name?: string, prefix?: string, overwrite?: bool, base_directory?: string|null, source_base_directory?: string|null, destination_base_directory?: string|null} $options Opções.
+     * @return array{success: bool, status: string, mensagem: string, data: array{path?: string, relative_path?: string, site_relative_path?: string|null, url?: string, base_directory?: string, file_name?: string, extension?: string, mime?: string, size?: int, size_formatted?: string, created_at?: string, width?: int|null, height?: int|null, source_path?: string, crop?: bool}, errors: array<string, string[]>}
+     * @throws Throwable Só com setThrowExceptions(true).
+     *
+     * @example UploadMaster::thumbnail('images/foto.jpg', 'images/thumbs', 300, 300, ['crop' => true]);
      */
     public static function thumbnail($pathOrRelativePath, $destinationDirectory, $width, $height, array $options = array())
     {
@@ -2482,17 +2652,21 @@ class UploadMaster
         return false;
     }
 
-    /*
-     * Envia um arquivo ao navegador (download ou exibição) e, por padrão,
-     * encerra a aplicação: sem isso, o Joomla continuaria e acrescentaria
-     * o HTML da página ao fim do arquivo.
+    /**
+     * Envia um arquivo ao navegador (download ou exibição) e, por padrão, encerra a aplicação: sem isso, o Joomla
+     * continuaria e acrescentaria o HTML da página ao fim do arquivo.
      *
-     * Suporta pedidos parciais (Range), necessários para avançar vídeos
-     * no Safari/iOS e para retomar downloads.
+     * Suporta pedidos parciais (Range), necessários para avançar vídeos no Safari/iOS e para retomar downloads.
+     * Opções: inline (exibir no navegador, só para tipos seguros), close (padrão true), base_directory,
+     * max_age (segundos de cache; padrão 0 = sem cache). Devolve bool, não o envelope.
      *
-     * Opções: inline (exibir no navegador, só para tipos seguros),
-     * close (padrão true), base_directory, max_age (segundos de cache;
-     * padrão 0 = sem cache).
+     * @param string $pathOrRelativePath Arquivo a enviar.
+     * @param string|null $downloadName Nome sugerido ao navegador; null usa o nome do arquivo.
+     * @param array{inline?: bool, close?: bool, base_directory?: string|null, max_age?: int} $options Opções do envio.
+     * @return bool true se enviou; false em erro (ou Range inválido).
+     * @throws Throwable Só com setThrowExceptions(true).
+     *
+     * @example UploadMaster::stream('privado/contrato.pdf', 'contrato.pdf');
      */
     public static function stream($pathOrRelativePath, $downloadName = null, array $options = array())
     {
@@ -2640,6 +2814,16 @@ class UploadMaster
         }
     }
 
+    /**
+     * Apaga a pasta informada se estiver vazia e sobe removendo as pastas-pai vazias, até o diretório base (ou 'stop_at_directory').
+     *
+     * O index.html criado pelo próprio helper não conta como conteúdo. data.removed_directories traz quantas pastas foram removidas.
+     *
+     * @param string $directory Pasta onde começa a limpeza, relativa ao diretório base.
+     * @param array{base_directory?: string|null, stop_at_directory?: string|null} $options 'base_directory' e 'stop_at_directory' (relativo à base; a pasta de parada não é removida).
+     * @return array{success: bool, status: string, mensagem: string, data: array{removed_directories?: int}, errors: array<string, string[]>}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function removeEmptyDirectories($directory, array $options = array())
     {
         try {

@@ -5,7 +5,7 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
     die('Acesso restrito.');
 }
 
-/*
+/**
  * Registro de conexões de banco.
  *
  * Por padrão tudo usa a conexão do Joomla (JFactory::getDbo()). Para
@@ -33,19 +33,37 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  *
  * Funciona no Joomla 3 (JDatabaseDriver) e no Joomla 4/5
  * (Joomla\Database\DatabaseFactory).
+ *
+ * @see docs/db-connection-helper.html
  */
 class DbConnectionHelper
 {
+    /** @var string Nome reservado da conexão padrão do Joomla. */
     const PADRAO = 'default';
 
+    /** @var string Valor devolvido por serverType() para MySQL e MariaDB. */
     const MYSQL = 'mysql';
 
+    /** @var string Valor devolvido por serverType() para PostgreSQL. */
     const POSTGRESQL = 'postgresql';
 
     private static $configuracoes = [];
 
     private static $conexoes = [];
 
+    /**
+     * Registra uma conexão nomeada (configuração em array ou driver já criado).
+     *
+     * A conexão por array só é aberta no primeiro get(). Registrar de novo o mesmo nome
+     * substitui o anterior (descarta a instância aberta).
+     *
+     * @param string $nome Nome da conexão; 'default' é reservado.
+     * @param array<string, mixed>|object $configuracaoOuDriver Array com 'driver' (mysql, mysqli, pdomysql, pgsql, postgres, postgresql), 'host', 'port', 'user', 'password', 'database', 'prefix'; ou um driver pronto.
+     * @return void
+     * @throws InvalidArgumentException Se o nome for vazio ou 'default', ou se o array não tiver 'driver'.
+     *
+     * @example DbConnectionHelper::register('erp', ['driver' => 'pgsql', 'host' => '10.0.0.5', 'user' => 'app', 'password' => '...', 'database' => 'erp']);
+     */
     public static function register($nome, $configuracaoOuDriver)
     {
         $nome = self::validarNome($nome);
@@ -68,6 +86,12 @@ class DbConnectionHelper
         unset(self::$conexoes[$nome]);
     }
 
+    /**
+     * Diz se existe uma conexão com esse nome ('default' sempre existe).
+     *
+     * @param string $nome Nome da conexão.
+     * @return bool
+     */
     public static function has($nome)
     {
         $nome = trim((string) $nome);
@@ -77,9 +101,14 @@ class DbConnectionHelper
             || isset(self::$configuracoes[$nome]);
     }
 
-    /*
-     * Devolve o driver da conexão. Sem nome (ou 'default'), devolve a
-     * conexão do Joomla.
+    /**
+     * Devolve o driver da conexão. Sem nome (ou 'default'), devolve a conexão do Joomla.
+     *
+     * Abre a conexão no primeiro uso e reaproveita a instância depois.
+     *
+     * @param string|null $nome Nome registrado; null ou 'default' usa o banco do Joomla.
+     * @return object Driver de banco (JDatabaseDriver no Joomla 3, DatabaseInterface no 4/5/6).
+     * @throws InvalidArgumentException Se o nome não estiver registrado.
      */
     public static function get($nome = null)
     {
@@ -105,9 +134,13 @@ class DbConnectionHelper
         return self::$conexoes[$nome];
     }
 
-    /*
-     * Aceita o que os helpers recebem em 'connection': null (padrão do
-     * Joomla), o nome de uma conexão registrada ou um driver pronto.
+    /**
+     * Aceita o que os helpers recebem em 'connection': null (padrão do Joomla), o nome de uma
+     * conexão registrada ou um driver pronto.
+     *
+     * @param string|object|null $conexao Nome, driver pronto (devolvido como está) ou null.
+     * @return object Driver de banco.
+     * @throws InvalidArgumentException Se o nome não estiver registrado.
      */
     public static function resolve($conexao = null)
     {
@@ -118,8 +151,11 @@ class DbConnectionHelper
         return self::get($conexao);
     }
 
-    /*
+    /**
      * Fecha a conexão (se o driver permitir) e remove o registro.
+     *
+     * @param string $nome Nome da conexão.
+     * @return bool true se a conexão existia.
      */
     public static function forget($nome)
     {
@@ -139,6 +175,11 @@ class DbConnectionHelper
         return $existia;
     }
 
+    /**
+     * Lista os nomes de conexões conhecidos, 'default' primeiro.
+     *
+     * @return string[]
+     */
     public static function all()
     {
         return array_values(array_unique(array_merge(
@@ -148,10 +189,13 @@ class DbConnectionHelper
         )));
     }
 
-    /*
-     * Tipo do servidor: DbConnectionHelper::MYSQL, ::POSTGRESQL ou o
-     * valor informado pelo driver para outros bancos. MariaDB conta como
-     * MySQL.
+    /**
+     * Tipo do servidor: DbConnectionHelper::MYSQL, ::POSTGRESQL ou o valor informado pelo
+     * driver para outros bancos (em minúsculas). MariaDB conta como MySQL.
+     *
+     * @param string|object|null $conexao Nome, driver pronto ou null (banco do Joomla).
+     * @return string
+     * @throws InvalidArgumentException Se o nome não estiver registrado.
      */
     public static function serverType($conexao = null)
     {
@@ -178,11 +222,23 @@ class DbConnectionHelper
         return $tipo;
     }
 
+    /**
+     * Diz se a conexão é PostgreSQL.
+     *
+     * @param string|object|null $conexao Nome, driver pronto ou null (banco do Joomla).
+     * @return bool
+     */
     public static function isPostgres($conexao = null)
     {
         return self::serverType($conexao) === self::POSTGRESQL;
     }
 
+    /**
+     * Diz se a conexão é MySQL ou MariaDB.
+     *
+     * @param string|object|null $conexao Nome, driver pronto ou null (banco do Joomla).
+     * @return bool
+     */
     public static function isMysql($conexao = null)
     {
         return self::serverType($conexao) === self::MYSQL;

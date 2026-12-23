@@ -9,7 +9,7 @@ if (!class_exists('DbConnectionHelper')) {
     require_once __DIR__ . '/DbConnectionHelper.php';
 }
 
-/*
+/**
  * Transações com savepoints e retry de deadlock, em MySQL e PostgreSQL.
  *
  * Cada conexão tem a sua própria profundidade de transação: uma
@@ -18,6 +18,8 @@ if (!class_exists('DbConnectionHelper')) {
  *
  * Atenção: uma transação nunca abrange dois bancos. Ver o exemplo em
  * exemplos/ComoUsarOrm.php (seção de múltiplas conexões).
+ *
+ * @see docs/db-transaction-helper.html
  */
 class DbTransactionHelper
 {
@@ -331,6 +333,13 @@ class DbTransactionHelper
         usleep((int) $delay);
     }
 
+    /**
+     * Define a categoria usada nos logs de transação (padrão 'db_transaction').
+     *
+     * @param string $category Categoria não vazia.
+     * @return void
+     * @throws InvalidArgumentException Se a categoria for vazia.
+     */
     public static function setLogCategory($category)
     {
         $category = trim((string) $category);
@@ -344,16 +353,35 @@ class DbTransactionHelper
         self::$logCategory = $category;
     }
 
+    /**
+     * Define a pasta de logs repassada ao LogHelper (quando ele existe).
+     *
+     * @param string $directory Caminho da pasta.
+     * @return void
+     */
     public static function setLogDirectory($directory)
     {
         self::$logDirectory = trim((string) $directory);
     }
 
+    /**
+     * Liga ou desliga o registro de auditoria (AuditHelper) das transações com 'audit_event'.
+     *
+     * @param bool $enabled true para auditar.
+     * @return void
+     */
     public static function setAuditEnabled($enabled)
     {
         self::$auditEnabled = (bool) $enabled;
     }
 
+    /**
+     * Define quantas novas tentativas run() faz em caso de deadlock (padrão 3).
+     *
+     * @param int $maxRetries De 0 a 10.
+     * @return void
+     * @throws InvalidArgumentException Se estiver fora de 0..10.
+     */
     public static function setMaxRetries($maxRetries)
     {
         $maxRetries = (int) $maxRetries;
@@ -367,6 +395,15 @@ class DbTransactionHelper
         self::$maxRetries = $maxRetries;
     }
 
+    /**
+     * Define a espera inicial entre tentativas, em microssegundos (padrão 250000).
+     *
+     * A espera dobra a cada tentativa, limitada a 5 segundos.
+     *
+     * @param int $microseconds Zero ou mais.
+     * @return void
+     * @throws InvalidArgumentException Se for negativo.
+     */
     public static function setRetryDelayMicroseconds($microseconds)
     {
         $microseconds = (int) $microseconds;
@@ -380,6 +417,14 @@ class DbTransactionHelper
         self::$retryDelayMicroseconds = $microseconds;
     }
 
+    /**
+     * Substitui a lista de códigos de erro que disparam nova tentativa.
+     *
+     * Padrão: 1205, 1213 (MySQL) e 40001, 40P01 (PostgreSQL). Códigos são normalizados em maiúsculas.
+     *
+     * @param array<int, string|int> $codes Códigos de erro ou SQLSTATE.
+     * @return void
+     */
     public static function setRetryableErrorCodes(array $codes)
     {
         $codes = array_map(
@@ -394,20 +439,36 @@ class DbTransactionHelper
         );
     }
 
-    /*
-     * $connection: null (conexão do Joomla), nome registrado no
-     * DbConnectionHelper ou um driver.
+    /**
+     * Diz se há transação aberta pelo helper na conexão.
+     *
+     * @param string|object|null $connection Null (conexão do Joomla), nome registrado no DbConnectionHelper ou um driver.
+     * @return bool
      */
     public static function isActive($connection = null)
     {
         return self::getDepth(self::db($connection)) > 0;
     }
 
+    /**
+     * Profundidade atual de transações/savepoints na conexão (0 = nenhuma).
+     *
+     * @param string|object|null $connection Null (conexão do Joomla), nome registrado ou driver.
+     * @return int
+     */
     public static function depth($connection = null)
     {
         return self::getDepth(self::db($connection));
     }
 
+    /**
+     * Inicia uma transação (ou um savepoint, se já houver uma aberta).
+     *
+     * Não lança: em falha registra log e devolve false.
+     *
+     * @param string|object|null $connection Null (conexão do Joomla), nome registrado ou driver.
+     * @return bool true se iniciou.
+     */
     public static function begin($connection = null)
     {
         $db = self::db($connection);
@@ -431,6 +492,14 @@ class DbTransactionHelper
         }
     }
 
+    /**
+     * Confirma a transação (ou libera o savepoint) mais interna.
+     *
+     * Não lança: sem transação ativa ou em falha, registra log e devolve false.
+     *
+     * @param string|object|null $connection Null (conexão do Joomla), nome registrado ou driver.
+     * @return bool true se confirmou.
+     */
     public static function commit($connection = null)
     {
         $db = self::db($connection);
@@ -452,6 +521,14 @@ class DbTransactionHelper
         }
     }
 
+    /**
+     * Reverte a transação (ou o savepoint) mais interna. Sem transação ativa não faz nada e devolve true.
+     *
+     * Não lança: em falha registra log, zera o estado e devolve false.
+     *
+     * @param string|object|null $connection Null (conexão do Joomla), nome registrado ou driver.
+     * @return bool true se terminou sem erro.
+     */
     public static function rollback($connection = null)
     {
         $db = self::db($connection);
@@ -475,6 +552,23 @@ class DbTransactionHelper
         }
     }
 
+    /**
+     * Executa o callback dentro de uma transação: commit se terminar, rollback se lançar.
+     *
+     * Aninhada vira savepoint. Só a transação mais externa repete em deadlock/lock timeout
+     * (até 'retries' vezes); sem retry, relança a exceção original. O callback recebe
+     * ($db, $tentativa) e o retorno dele é devolvido.
+     * Opções: 'retries' (int 0-10), 'audit_event' (string), 'context' (array para os logs),
+     * 'connection' (string|object, conexão do DbConnectionHelper).
+     *
+     * @param callable(object $db, int $tentativa): mixed $callback Trabalho a executar.
+     * @param array{retries?: int, audit_event?: string, context?: array<string, mixed>, connection?: string|object|null} $options
+     * @return mixed O que o callback devolver.
+     * @throws InvalidArgumentException Se $callback não for callable.
+     * @throws Throwable A exceção do callback (ou do banco) quando não há nova tentativa.
+     *
+     * @example DbTransactionHelper::run(function ($db) { $db->setQuery($sql)->execute(); }, ['retries' => 3]);
+     */
     public static function run($callback, array $options = array())
     {
         if (!is_callable($callback)) {
@@ -625,6 +719,15 @@ class DbTransactionHelper
         }
     }
 
+    /**
+     * Como run(), mas nunca lança: devolve um array com o resultado.
+     *
+     * Em falha o erro vai para o log e 'error' vem null (a mensagem é genérica).
+     *
+     * @param callable(object $db, int $tentativa): mixed $callback Trabalho a executar.
+     * @param array{retries?: int, audit_event?: string, context?: array<string, mixed>, connection?: string|object|null} $options Mesmas opções de run().
+     * @return array{success: bool, status: string, mensagem: string, data: mixed, error: null} 'status' é 'sucesso' ou 'erro'; 'data' traz o retorno do callback.
+     */
     public static function attempt($callback, array $options = array())
     {
         try {
@@ -661,6 +764,15 @@ class DbTransactionHelper
         }
     }
 
+    /**
+     * Alias de run().
+     *
+     * @param callable(object $db, int $tentativa): mixed $callback Trabalho a executar.
+     * @param array{retries?: int, audit_event?: string, context?: array<string, mixed>, connection?: string|object|null} $options Mesmas opções de run().
+     * @return mixed O que o callback devolver.
+     * @throws InvalidArgumentException Se $callback não for callable.
+     * @throws Throwable A exceção do callback quando não há nova tentativa.
+     */
     public static function transaction($callback, array $options = array())
     {
         return self::run(

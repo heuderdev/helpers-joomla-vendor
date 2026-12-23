@@ -9,6 +9,16 @@ if (!class_exists('PlatformHelper', false)) {
     require_once __DIR__ . '/PlatformHelper.php';
 }
 
+/**
+ * Processa arquivos enormes em pedaços (bytes ou linhas) sem estourar memória nem tempo de execução.
+ *
+ * Lê por blocos com callback, retoma de onde parou via checkpoint JSON (resumeLines) e divide arquivos
+ * em vários menores (splitFile). Todo caminho fica dentro do diretório base; os métodos de operação devolvem o envelope
+ * `array{success: bool, status: string, mensagem: string, data: array, errors: array}` e não lançam
+ * (erro vira success = false e é registrado no log). Arquivo: ChunkUploadHelper.php.
+ *
+ * @see docs/chunk-upload-helper.html
+ */
 class ChunkHelper
 {
     private static $defaultBaseDirectory = null;
@@ -703,6 +713,16 @@ class ChunkHelper
         return true;
     }
 
+    /**
+     * Define o diretório base das operações; caminho relativo é resolvido a partir da raiz do site.
+     *
+     * @param string|null $directory Diretório base, absoluto ou relativo à raiz do site; null/vazio volta ao padrão.
+     * @return string Caminho absoluto resolvido.
+     * @throws RuntimeException Se o diretório ficar fora da raiz do site ou não puder ser criado.
+     * @throws InvalidArgumentException Se o caminho for inválido.
+     *
+     * @example ChunkHelper::setBaseDirectory(JPATH_SITE . '/administrator/components/com_loja');
+     */
     public static function setBaseDirectory($directory)
     {
         self::$defaultBaseDirectory = self::resolveBaseDirectory(
@@ -712,6 +732,11 @@ class ChunkHelper
         return self::$defaultBaseDirectory;
     }
 
+    /**
+     * Diretório base atual (o definido por setBaseDirectory() ou a raiz do site).
+     *
+     * @return string Caminho absoluto.
+     */
     public static function getBaseDirectory()
     {
         return self::resolveBaseDirectory(
@@ -719,6 +744,13 @@ class ChunkHelper
         );
     }
 
+    /**
+     * Categoria usada nos logs do helper (caracteres fora de letras, números, _ . - viram _).
+     *
+     * @param string $category Ex.: 'chunk_helper'.
+     * @return void
+     * @throws InvalidArgumentException Se estiver vazia.
+     */
     public static function setLogCategory($category)
     {
         $category = trim((string) $category);
@@ -736,6 +768,13 @@ class ChunkHelper
         );
     }
 
+    /**
+     * Define a pasta onde os logs do helper são gravados.
+     *
+     * @param string $directory Pasta absoluta ou relativa à raiz do site.
+     * @return string Caminho absoluto resolvido.
+     * @throws RuntimeException Se o caminho for inválido ou ficar fora da raiz do site.
+     */
     public static function setLogDirectory($directory)
     {
         self::$logDirectory = self::resolveLogDirectory(
@@ -745,6 +784,12 @@ class ChunkHelper
         return self::$logDirectory;
     }
 
+    /**
+     * Tamanho padrão, em bytes, de cada leitura (padrão 8 MB). É ajustado entre 1024 e o máximo de setMaxReadSize().
+     *
+     * @param int $readSize Bytes por leitura; zero ou negativo volta ao padrão atual.
+     * @return void
+     */
     public static function setDefaultReadSize($readSize)
     {
         self::$defaultReadSize = self::normalizeReadSize(
@@ -752,6 +797,13 @@ class ChunkHelper
         );
     }
 
+    /**
+     * Teto, em bytes, para o tamanho de cada leitura (padrão 64 MB).
+     *
+     * @param int $readSize Bytes; mínimo 1024.
+     * @return void
+     * @throws InvalidArgumentException Se for menor que 1024.
+     */
     public static function setMaxReadSize($readSize)
     {
         $readSize = (int) $readSize;
@@ -765,6 +817,12 @@ class ChunkHelper
         self::$maxReadSize = $readSize;
     }
 
+    /**
+     * Quantidade padrão de linhas por lote em readLines() e resumeLines() (padrão 1000).
+     *
+     * @param int $rowsPerChunk Linhas por lote; zero ou negativo mantém o padrão atual.
+     * @return void
+     */
     public static function setDefaultRowsPerChunk($rowsPerChunk)
     {
         self::$defaultRowsPerChunk = self::normalizeRowsPerChunk(
@@ -772,6 +830,13 @@ class ChunkHelper
         );
     }
 
+    /**
+     * Tamanho máximo, em bytes, que uma linha (ou registro) pode ter antes de a leitura falhar.
+     *
+     * @param int $bytes Bytes; maior que zero.
+     * @return void
+     * @throws InvalidArgumentException Se for menor ou igual a zero.
+     */
     public static function setMaxLineLength($bytes)
     {
         $bytes = (int) $bytes;
@@ -785,6 +850,15 @@ class ChunkHelper
         self::$maxLineLength = $bytes;
     }
 
+    /**
+     * Dados do arquivo antes de processar, inclusive o fingerprint (para detectar mudança entre retomadas).
+     *
+     * @param string $path Caminho do arquivo.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @return array{success: bool, status: string, mensagem: string, data: array{path?: string, relative_path?: string, file_name?: string, size?: int, size_formatted?: string, modified_at?: string|null, fingerprint?: string}, errors: array}
+     *
+     * @example $r = ChunkHelper::info('importacoes/clientes.csv'); echo $r['data']['size_formatted'];
+     */
     public static function info($path, $baseDirectory = null)
     {
         try {
@@ -834,6 +908,20 @@ class ChunkHelper
         }
     }
 
+    /**
+     * Lê o arquivo em blocos binários sequenciais e entrega cada bloco ao callback.
+     *
+     * Callback: function (string $data, array $metadata): mixed. Se devolver um array, 'stop' => true interrompe a leitura
+     * e 'next_offset' (int) reposiciona a leitura. Opções: 'read_size' (int, bytes), 'offset' (int, onde começar),
+     * 'max_chunks' (int), 'on_progress' (callable(array $metadata): void), 'checkpoint_path' (string, grava o progresso),
+     * 'checkpoint_base_directory' (string, padrão $baseDirectory).
+     *
+     * @param string $path Caminho do arquivo.
+     * @param callable(string, array<string, mixed>): mixed $callback Recebe o bloco e os metadados de progresso.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @param array{read_size?: int, offset?: int, max_chunks?: int, on_progress?: callable, checkpoint_path?: string|null, checkpoint_base_directory?: string|null} $options Opções de leitura.
+     * @return array{success: bool, status: string, mensagem: string, data: array{file_path?: string, relative_path?: string, mode?: string, completed?: bool, stopped?: bool, file_size?: int, offset?: int|float, chunk_index?: int, bytes_processed?: int, percentual?: int|float, started_at?: string, finished_at?: string, last_result?: mixed, fingerprint?: string}, errors: array}
+     */
     public static function readBytes($path, $callback, $baseDirectory = null, array $options = array())
     {
         $startedAt = self::agora();
@@ -1075,6 +1163,24 @@ class ChunkHelper
         }
     }
 
+    /**
+     * Lê um arquivo de texto linha a linha, agrupa em lotes e chama o callback por lote.
+     *
+     * Callback: function (array $linhas, array $metadata): mixed, onde cada item de $linhas é
+     * array{line: int, value: string} (número da linha e texto sem o fim de linha). Se devolver um array com
+     * 'stop' => true, a leitura para. Opções: 'read_size' (int), 'rows_per_chunk' (int), 'offset' (int), 'line_number' (int, numeração inicial),
+     * 'skip_first_line' (bool, ignora o cabeçalho), 'line_delimiter' (string, padrão "\n"), 'keep_line_delimiter' (bool),
+     * 'normalize_line_endings' (bool, padrão true), 'max_line_length' (int), 'max_chunks' (int),
+     * 'on_progress' (callable(array): void), 'checkpoint_path' (string), 'checkpoint_base_directory' (string).
+     *
+     * @param string $path Caminho do arquivo.
+     * @param callable(array<int, array{line: int, value: string}>, array<string, mixed>): mixed $callback Recebe o lote de linhas e os metadados.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @param array{read_size?: int, rows_per_chunk?: int, offset?: int, line_number?: int, skip_first_line?: bool, line_delimiter?: string, keep_line_delimiter?: bool, normalize_line_endings?: bool, max_line_length?: int, max_chunks?: int, on_progress?: callable, checkpoint_path?: string|null, checkpoint_base_directory?: string|null} $options Opções de leitura.
+     * @return array{success: bool, status: string, mensagem: string, data: array{file_path?: string, relative_path?: string, mode?: string, completed?: bool, stopped?: bool, file_size?: int, offset?: int|float, line_number?: int, chunk_index?: int, rows_processed?: int, bytes_processed?: int, percentual?: int|float, started_at?: string, finished_at?: string, last_result?: mixed, fingerprint?: string}, errors: array}
+     *
+     * @example ChunkHelper::readLines('planilha.csv', function (array $linhas, array $status) { foreach ($linhas as $l) { echo $l['value']; } }, null, ['rows_per_chunk' => 500]);
+     */
     public static function readLines($path, $callback, $baseDirectory = null, array $options = array())
     {
         $startedAt = self::agora();
@@ -1462,6 +1568,20 @@ class ChunkHelper
         }
     }
 
+    /**
+     * Lê por linhas gravando um checkpoint a cada lote; chamado de novo, retoma de onde parou.
+     *
+     * Na primeira execução (checkpoint ainda não existe) começa do início e cria o checkpoint. Depois, retoma do offset
+     * e da linha gravados; falha se o checkpoint não for do modo 'lines' ou se o arquivo de dados mudou desde então.
+     * Mesmas opções e callback de readLines().
+     *
+     * @param string $path Caminho do arquivo de dados.
+     * @param string $checkpointPath Caminho do checkpoint JSON.
+     * @param callable(array<int, array{line: int, value: string}>, array<string, mixed>): mixed $callback Mesmo callback de readLines().
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @param array<string, mixed> $options Mesmas opções de readLines(); 'checkpoint_base_directory' define a base do checkpoint.
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: array} Mesmo retorno de readLines().
+     */
     public static function resumeLines($path, $checkpointPath, $callback, $baseDirectory = null, array $options = array())
     {
         try {
@@ -1469,10 +1589,16 @@ class ChunkHelper
                 ? $options['checkpoint_base_directory']
                 : $baseDirectory;
 
-            $checkpoint = self::loadCheckpoint(
+            $checkpointFile = self::resolveFilePath(
                 $checkpointPath,
-                $checkpointBaseDirectory
+                $checkpointBaseDirectory,
+                false
             );
+
+            // Primeira execução: sem checkpoint, lê desde o início e o readLines() cria o arquivo.
+            $checkpoint = self::fileExists($checkpointFile)
+                ? self::loadCheckpoint($checkpointPath, $checkpointBaseDirectory)
+                : array('mode' => 'lines', 'offset' => 0, 'line_number' => 0);
 
             if (
                 !isset($checkpoint['mode']) ||
@@ -1537,6 +1663,20 @@ class ChunkHelper
         }
     }
 
+    /**
+     * Divide um arquivo grande em vários menores numerados (prefixo_000001.ext) dentro de um diretório.
+     *
+     * Por padrão corta nas quebras de linha sem passar de 1 GB por arquivo. Opções: 'split_by_lines' (bool, padrão true;
+     * false corta por bytes puros), 'max_bytes_per_file' (int, padrão 1073741824), 'line_delimiter' (string, padrão "\n"),
+     * 'prefix' (string, padrão 'chunk'), 'extension' (string, padrão a do arquivo de origem ou 'part'),
+     * 'read_size' (int), 'destination_base_directory' (string, padrão $baseDirectory).
+     *
+     * @param string $sourcePath Arquivo de origem.
+     * @param string $destinationDirectory Pasta onde os pedaços são gravados (criada se não existir).
+     * @param string|null $baseDirectory Diretório base da origem; null usa o padrão.
+     * @param array{split_by_lines?: bool, max_bytes_per_file?: int, line_delimiter?: string, prefix?: string, extension?: string, read_size?: int, destination_base_directory?: string|null} $options Opções da divisão.
+     * @return array{success: bool, status: string, mensagem: string, data: array{source_path?: string, source_size?: int, source_size_formatted?: string, destination_directory?: string, files_count?: int, lines_written?: int, bytes_read?: int, files?: array<int, array{path: string, relative_path: string, file_name: string, bytes: int, lines: int, size_formatted: string}>}, errors: array}
+     */
     public static function splitFile($sourcePath, $destinationDirectory, $baseDirectory = null, array $options = array())
     {
         $sourceHandle = null;
@@ -1893,6 +2033,15 @@ class ChunkHelper
         }
     }
 
+    /**
+     * Exclui o arquivo de checkpoint (use quando o processamento terminar).
+     *
+     * Devolve o envelope (array): confira ['success'].
+     *
+     * @param string $checkpointPath Caminho do checkpoint.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @return array{success: bool, status: string, mensagem: string, data: array{path?: string}, errors: array}
+     */
     public static function deleteCheckpoint($checkpointPath, $baseDirectory = null)
     {
         try {
@@ -1978,6 +2127,15 @@ class ChunkHelper
         return PlatformHelper::makeSafe($name);
     }
 
+    /**
+     * Formata bytes em texto legível (B, KB, MB, GB, TB).
+     *
+     * @param int|float|string $bytes Tamanho em bytes (negativo vira 0).
+     * @param int $precision Casas decimais.
+     * @return string Ex.: '1.5 KB'.
+     *
+     * @example ChunkHelper::formatBytes(1610612736); // '1.5 GB'
+     */
     public static function formatBytes($bytes, $precision = 2)
     {
         $bytes = max(0, (float) $bytes);

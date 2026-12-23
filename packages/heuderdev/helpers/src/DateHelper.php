@@ -5,7 +5,7 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
     die('Acesso restrito.');
 }
 
-/*
+/**
  * Datas e fuso horário.
  *
  * A regra do Joomla: o banco guarda UTC e a tela mostra no fuso do
@@ -29,19 +29,27 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  * 'America/Sao_Paulo' ou um DateTimeZone.
  *
  * Funciona no Joomla 3.4.5 ou superior, 4 e 5, em PHP 7.0 ou superior.
+ *
+ * @see docs/date-helper.html
  */
 class DateHelper
 {
+    /** @var string Formato do banco: 'Y-m-d H:i:s'. */
     const SQL = 'Y-m-d H:i:s';
 
+    /** @var string Só data: 'Y-m-d'. */
     const SQL_DATE = 'Y-m-d';
 
+    /** @var string Data brasileira: 'd/m/Y'. */
     const BR = 'd/m/Y';
 
+    /** @var string Data e hora brasileiras: 'd/m/Y H:i'. */
     const BR_DATETIME = 'd/m/Y H:i';
 
+    /** @var string Data e hora brasileiras com segundos: 'd/m/Y H:i:s'. */
     const BR_FULL = 'd/m/Y H:i:s';
 
+    /** @var string ISO 8601 com fuso. */
     const ISO = 'Y-m-d\TH:i:sP';
 
     /*
@@ -91,8 +99,10 @@ class DateHelper
 
     // ---- Agora ----
 
-    /*
+    /**
      * Momento atual em UTC (DateTimeImmutable). Respeita setTestNow().
+     *
+     * @return DateTimeImmutable
      */
     public static function now()
     {
@@ -103,16 +113,24 @@ class DateHelper
         return new DateTimeImmutable('now', self::utc());
     }
 
-    /*
+    /**
      * Momento atual em UTC no formato do banco. Use para gravar.
+     *
+     * @return string 'Y-m-d H:i:s' em UTC.
+     *
+     * @example $row->created_at = DateHelper::nowSql();
      */
     public static function nowSql()
     {
         return self::now()->format(self::SQL);
     }
 
-    /*
+    /**
      * Data de hoje ('Y-m-d') no fuso informado; por padrão, no do usuário.
+     *
+     * @param DateTimeZone|string $timezone 'UTC', 'user', nome de fuso ou DateTimeZone.
+     * @return string 'Y-m-d'.
+     * @throws InvalidArgumentException Se o fuso for inválido.
      */
     public static function today($timezone = 'user')
     {
@@ -121,9 +139,13 @@ class DateHelper
             ->format(self::SQL_DATE);
     }
 
-    /*
+    /**
      * Congela o relógio do helper (testes, simulações). null volta ao
      * relógio real.
+     *
+     * @param DateTimeInterface|int|string|null $value Data a congelar (qualquer entrada aceita); null desfaz.
+     * @return void
+     * @throws InvalidArgumentException Se a data for inválida.
      */
     public static function setTestNow($value = null)
     {
@@ -136,12 +158,18 @@ class DateHelper
 
     // ---- Leitura e conversão ----
 
-    /*
+    /**
      * Interpreta $value como uma data no fuso $timezone e devolve o
      * mesmo instante em UTC (DateTimeImmutable). Datas com fuso explícito
      * (ISO 8601, DateTimeInterface, timestamp) ignoram $timezone.
      *
      * Lança InvalidArgumentException se a data for vazia ou inválida.
+     *
+     * @param DateTimeInterface|int|string|null $value Data em qualquer formato aceito.
+     * @param DateTimeZone|string $timezone Fuso em que $value foi escrito ('UTC', 'user', nome ou DateTimeZone).
+     * @param bool $allowRelative Aceita textos relativos ('now', '+30 minutes').
+     * @return DateTimeImmutable Instante em UTC.
+     * @throws InvalidArgumentException Se a data for vazia, de tipo não suportado ou inválida.
      */
     public static function parse($value, $timezone = 'UTC', $allowRelative = true)
     {
@@ -183,13 +211,18 @@ class DateHelper
         return $data->setTimezone(self::utc());
     }
 
-    /*
+    /**
      * Converte para o formato do banco, em UTC. $timezone é o fuso em que
      * $value foi escrito. Vazio (null, '', 0000-00-00) devolve null.
      *
      *     DateHelper::toSql();                         // agora
      *     DateHelper::toSql('+30 minutes');            // daqui a 30 minutos
      *     DateHelper::toSql('2026-12-25 08:00', 'user');
+     *
+     * @param DateTimeInterface|int|string|null $value Data em qualquer formato aceito (padrão 'now').
+     * @param DateTimeZone|string $timezone Fuso em que $value foi escrito.
+     * @return string|null 'Y-m-d H:i:s' em UTC, ou null se vazio.
+     * @throws InvalidArgumentException Se a data for inválida.
      */
     public static function toSql($value = 'now', $timezone = 'UTC')
     {
@@ -200,11 +233,18 @@ class DateHelper
         return self::parse($value, $timezone)->format(self::SQL);
     }
 
-    /*
+    /**
      * Converte o que o usuário digitou (no fuso dele) para UTC, pronto
      * para gravar. Com $format, exige exatamente esse formato; sem ele,
      * aceita os formatos fixos (não aceita textos relativos).
      * Vazio devolve null; inválido lança InvalidArgumentException.
+     *
+     * @param DateTimeInterface|int|string|null $value O que o usuário digitou.
+     * @param string|null $format Formato exato do DateTime::createFromFormat; null aceita os formatos fixos.
+     * @return string|null 'Y-m-d H:i:s' em UTC, ou null se vazio.
+     * @throws InvalidArgumentException Se a data for inválida.
+     *
+     * @example $row->data = DateHelper::fromUser($input->getString('data'));
      */
     public static function fromUser($value, $format = null)
     {
@@ -227,19 +267,30 @@ class DateHelper
         return $data->setTimezone(self::utc())->format(self::SQL);
     }
 
-    /*
+    /**
      * Formata uma data gravada em UTC no fuso do usuário. Vazio devolve ''.
      *
      *     DateHelper::toUser($pedido->created_at);               // '04/10/2026 23:30'
      *     DateHelper::toUser($pedido->created_at, DateHelper::BR);
+     *
+     * @param DateTimeInterface|int|string|null $value Data em UTC (como vem do banco).
+     * @param string $format Formato do DateTime::format (padrão DateHelper::BR_DATETIME).
+     * @return string Data formatada, ou '' se vazio.
+     * @throws InvalidArgumentException Se a data for inválida.
      */
     public static function toUser($value, $format = self::BR_DATETIME)
     {
         return self::format($value, $format, 'user');
     }
 
-    /*
+    /**
      * Formata uma data gravada em UTC no fuso $timezone. Vazio devolve ''.
+     *
+     * @param DateTimeInterface|int|string|null $value Data em UTC (como vem do banco).
+     * @param string $format Formato do DateTime::format (padrão DateHelper::BR_DATETIME).
+     * @param DateTimeZone|string $timezone Fuso de saída: 'UTC', 'user', nome ou DateTimeZone.
+     * @return string Data formatada, ou '' se vazio.
+     * @throws InvalidArgumentException Se a data ou o fuso forem inválidos.
      */
     public static function format($value, $format = self::BR_DATETIME, $timezone = 'user')
     {
@@ -252,10 +303,17 @@ class DateHelper
             ->format($format);
     }
 
-    /*
+    /**
      * Data por extenso em português, no fuso informado:
      * '5 de outubro de 2026', com $withTime '5 de outubro de 2026 às 14:30'
      * e com $withWeekday 'segunda-feira, 5 de outubro de 2026'.
+     *
+     * @param DateTimeInterface|int|string|null $value Data em UTC.
+     * @param bool $withTime Acrescenta ' às H:i'.
+     * @param bool $withWeekday Prefixa o dia da semana.
+     * @param DateTimeZone|string $timezone Fuso de saída.
+     * @return string Texto por extenso, ou '' se vazio.
+     * @throws InvalidArgumentException Se a data ou o fuso forem inválidos.
      */
     public static function longDate($value, $withTime = false, $withWeekday = false, $timezone = 'user')
     {
@@ -280,17 +338,25 @@ class DateHelper
         return $texto;
     }
 
-    /*
+    /**
      * Timestamp Unix do instante.
+     *
+     * @param DateTimeInterface|int|string|null $value Data em qualquer formato aceito (padrão 'now').
+     * @return int
+     * @throws InvalidArgumentException Se a data for vazia ou inválida.
      */
     public static function timestamp($value = 'now')
     {
         return self::parse($value)->getTimestamp();
     }
 
-    /*
+    /**
      * Indica se $value é uma data válida (nos formatos aceitos ou, com
      * $format, exatamente nesse formato). Vazio é inválido.
+     *
+     * @param mixed $value Valor a testar.
+     * @param string|null $format Formato exato do DateTime::createFromFormat; null usa os formatos aceitos.
+     * @return bool
      */
     public static function isValid($value, $format = null)
     {
@@ -311,8 +377,11 @@ class DateHelper
         }
     }
 
-    /*
+    /**
      * null, '', '0000-00-00' e '0000-00-00 00:00:00' contam como sem data.
+     *
+     * @param mixed $value Valor a testar (false também conta como vazio).
+     * @return bool
      */
     public static function isEmpty($value)
     {
@@ -329,28 +398,53 @@ class DateHelper
 
     // ---- Comparações ----
 
+    /**
+     * Indica se a data já passou (antes de now()).
+     *
+     * @param DateTimeInterface|int|string|null $value Data em qualquer formato aceito.
+     * @return bool
+     * @throws InvalidArgumentException Se a data for vazia ou inválida.
+     */
     public static function isPast($value)
     {
         return self::timestamp($value) < self::now()->getTimestamp();
     }
 
+    /**
+     * Indica se a data ainda vai acontecer (depois de now()).
+     *
+     * @param DateTimeInterface|int|string|null $value Data em qualquer formato aceito.
+     * @return bool
+     * @throws InvalidArgumentException Se a data for vazia ou inválida.
+     */
     public static function isFuture($value)
     {
         return self::timestamp($value) > self::now()->getTimestamp();
     }
 
-    /*
+    /**
      * Segundos de $from até $to (positivo se $to for depois).
+     *
+     * @param DateTimeInterface|int|string|null $from Data inicial.
+     * @param DateTimeInterface|int|string|null $to Data final (padrão 'now').
+     * @return int
+     * @throws InvalidArgumentException Se alguma data for vazia ou inválida.
      */
     public static function diffInSeconds($from, $to = 'now')
     {
         return self::timestamp($to) - self::timestamp($from);
     }
 
-    /*
+    /**
      * Dias de calendário de $from até $to, contados no fuso informado
      * (positivo se $to for depois). Ignora as horas: de 23:00 de um dia
      * a 01:00 do dia seguinte é 1 dia.
+     *
+     * @param DateTimeInterface|int|string|null $from Data inicial.
+     * @param DateTimeInterface|int|string|null $to Data final (padrão 'now').
+     * @param DateTimeZone|string $timezone Fuso em que os dias são contados.
+     * @return int
+     * @throws InvalidArgumentException Se alguma data ou o fuso forem inválidos.
      */
     public static function diffInDays($from, $to = 'now', $timezone = 'user')
     {
@@ -370,9 +464,14 @@ class DateHelper
         return $fim < $inicio ? -$dias : $dias;
     }
 
-    /*
+    /**
      * Texto relativo em português: 'agora', 'há 5 minutos', 'em 3 dias',
      * 'há 2 meses'.
+     *
+     * @param DateTimeInterface|int|string|null $value Data a descrever.
+     * @param DateTimeInterface|int|string|null $reference Data de referência (padrão 'now').
+     * @return string
+     * @throws InvalidArgumentException Se alguma data for vazia ou inválida.
      */
     public static function relative($value, $reference = 'now')
     {
@@ -411,7 +510,7 @@ class DateHelper
 
     // ---- Períodos para filtros e relatórios ----
 
-    /*
+    /**
      * Início e fim (inclusivos, em UTC) do dia, semana (segunda a
      * domingo), mês ou ano que contém $reference, no fuso informado.
      * $reference: só data ('2026-02-10', '10/02/2026') é o dia do
@@ -421,6 +520,12 @@ class DateHelper
      *
      *     $mes = DateHelper::range('month');
      *     PedidoModel::query()->whereBetween('created_at', $mes['start'], $mes['end'])->sum('total');
+     *
+     * @param string $period 'day', 'week', 'month' ou 'year'.
+     * @param DateTimeInterface|int|string|null $reference Data de referência (padrão 'now').
+     * @param DateTimeZone|string $timezone Fuso em que o período é calculado.
+     * @return array{start: string, end: string} Limites 'Y-m-d H:i:s' em UTC.
+     * @throws InvalidArgumentException Se o período, a data ou o fuso forem inválidos.
      */
     public static function range($period = 'day', $reference = 'now', $timezone = 'user')
     {
@@ -457,9 +562,15 @@ class DateHelper
         return self::intervalo($inicio, $fim);
     }
 
-    /*
+    /**
      * Últimos $days dias contando hoje (lastDays(7) = hoje e os 6 dias
      * anteriores), em UTC e inclusivos.
+     *
+     * @param int $days Quantidade de dias (mínimo 1).
+     * @param DateTimeInterface|int|string|null $reference Data de referência (padrão 'now').
+     * @param DateTimeZone|string $timezone Fuso em que o período é calculado.
+     * @return array{start: string, end: string} Limites 'Y-m-d H:i:s' em UTC.
+     * @throws InvalidArgumentException Se a data ou o fuso forem inválidos.
      */
     public static function lastDays($days, $reference = 'now', $timezone = 'user')
     {
@@ -473,10 +584,16 @@ class DateHelper
         );
     }
 
-    /*
+    /**
      * Intervalo entre duas datas digitadas pelo usuário (ex.: filtro
      * "de/até" de um relatório): início às 00:00:00 de $from e fim às
      * 23:59:59 de $to, no fuso informado, devolvidos em UTC.
+     *
+     * @param DateTimeInterface|int|string|null $from Data inicial (não aceita texto relativo).
+     * @param DateTimeInterface|int|string|null $to Data final (não aceita texto relativo).
+     * @param DateTimeZone|string $timezone Fuso em que as datas foram digitadas.
+     * @return array{start: string, end: string} Limites 'Y-m-d H:i:s' em UTC.
+     * @throws InvalidArgumentException Se as datas forem inválidas ou $to for anterior a $from.
      */
     public static function between($from, $to, $timezone = 'user')
     {
@@ -494,9 +611,11 @@ class DateHelper
 
     // ---- Fuso horário ----
 
-    /*
+    /**
      * Fuso do usuário logado: o do perfil, senão o da configuração
      * global, senão UTC. setUserTimezone() sobrescreve (CLI, jobs).
+     *
+     * @return DateTimeZone
      */
     public static function userTimezone()
     {
@@ -513,8 +632,11 @@ class DateHelper
         return self::fusoDoPerfil($usuario);
     }
 
-    /*
+    /**
      * Fuso de um usuário específico (ex.: e-mail enviado pelo worker).
+     *
+     * @param int|string $userId ID do usuário do Joomla.
+     * @return DateTimeZone Perfil, senão configuração global, senão UTC.
      */
     public static function timezoneForUser($userId)
     {
@@ -527,9 +649,13 @@ class DateHelper
         return self::fusoDoPerfil($usuario);
     }
 
-    /*
+    /**
      * Fixa o fuso usado como 'user' (string, DateTimeZone ou null para
      * voltar ao automático). Útil no worker CLI, onde não há usuário.
+     *
+     * @param DateTimeZone|string|null $timezone Fuso a fixar; null volta ao automático.
+     * @return void
+     * @throws InvalidArgumentException Se o fuso for inválido.
      */
     public static function setUserTimezone($timezone = null)
     {
@@ -540,9 +666,13 @@ class DateHelper
         }
     }
 
-    /*
+    /**
      * Converte 'UTC', 'user', um nome de fuso ou um DateTimeZone em
      * DateTimeZone.
+     *
+     * @param DateTimeZone|string $timezone 'UTC' (ou vazio), 'user', nome ('America/Sao_Paulo') ou DateTimeZone.
+     * @return DateTimeZone
+     * @throws InvalidArgumentException Se o nome do fuso for inválido.
      */
     public static function timezone($timezone = 'user')
     {

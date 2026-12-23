@@ -13,7 +13,7 @@ if (!class_exists('DbConnectionHelper', false)) {
     require_once __DIR__ . '/DbConnectionHelper.php';
 }
 
-/*
+/**
  * Backup do banco MySQL/MariaDB ou PostgreSQL (10+) em arquivo .sql (ou
  * .sql.gz), em PHP puro (sem mysqldump/pg_dump), em dois modos:
  *
@@ -72,11 +72,18 @@ if (!class_exists('DbConnectionHelper', false)) {
  * index.html bloqueando o acesso pela web, mas o ideal é apontar o
  * diretório base para fora da pasta pública com setBaseDirectory(), e
  * checar a permissão do usuário (PermissionHelper) antes de chamar.
+ *
+ * schema(), full(), save() e download*() nunca lançam: devolvem
+ * ['success', 'status', 'mensagem', 'data', 'errors'].
+ *
+ * @see docs/backup-database-helper.html
  */
 class BackupDatabaseHelper
 {
+    /** @var string Modo só estrutura: tabelas vazias, views e triggers. */
     const SCHEMA = 'schema';
 
+    /** @var string Modo estrutura + dados. */
     const FULL = 'full';
 
     private static $baseDirectory = null;
@@ -99,15 +106,26 @@ class BackupDatabaseHelper
     // Configuração
     // ------------------------------------------------------------------
 
-    /*
-     * Pasta onde os backups são salvos. Caminho absoluto ou relativo à
-     * raiz do site. Prefira uma pasta fora da área pública.
+    /**
+     * Pasta onde os backups são salvos. Caminho absoluto ou relativo à raiz do site.
+     *
+     * Prefira uma pasta fora da área pública. A pasta é criada e protegida (.htaccess, web.config, index.html).
+     *
+     * @param string $directory Caminho absoluto ou relativo à raiz do site.
+     * @return void
+     * @throws RuntimeException Se a pasta não puder ser criada ou gravada.
      */
     public static function setBaseDirectory($directory)
     {
         self::$baseDirectory = self::prepareDirectory(self::absolutePath($directory));
     }
 
+    /**
+     * Pasta base dos backups (padrão: <raiz do site>/backups/database), criada se não existir.
+     *
+     * @return string Caminho absoluto.
+     * @throws RuntimeException Se a pasta não puder ser criada ou gravada.
+     */
     public static function getBaseDirectory()
     {
         if (self::$baseDirectory === null) {
@@ -119,6 +137,12 @@ class BackupDatabaseHelper
         return self::$baseDirectory;
     }
 
+    /**
+     * Define a categoria usada nos logs do backup (padrão 'backup_database_helper'). Vazio é ignorado.
+     *
+     * @param string $category
+     * @return void
+     */
     public static function setLogCategory($category)
     {
         $category = trim((string) $category);
@@ -128,18 +152,24 @@ class BackupDatabaseHelper
         }
     }
 
-    /*
-     * Quantas linhas são lidas do banco por vez (padrão 1000). Diminua
-     * para tabelas com BLOBs grandes.
+    /**
+     * Quantas linhas são lidas do banco por vez (padrão 1000). Diminua para tabelas com BLOBs grandes.
+     *
+     * @param int $rows Mínimo 1.
+     * @return void
      */
     public static function setChunkSize($rows)
     {
         self::$chunkSize = max(1, (int) $rows);
     }
 
-    /*
-     * Quantas linhas vão em cada INSERT do arquivo (padrão 100). Cada
-     * INSERT também é limitado a ~1 MB, para caber no max_allowed_packet.
+    /**
+     * Quantas linhas vão em cada INSERT do arquivo (padrão 100).
+     *
+     * Cada INSERT também é limitado a ~1 MB, para caber no max_allowed_packet.
+     *
+     * @param int $rows Mínimo 1.
+     * @return void
      */
     public static function setRowsPerInsert($rows)
     {
@@ -150,23 +180,47 @@ class BackupDatabaseHelper
     // Salvar no servidor
     // ------------------------------------------------------------------
 
-    /*
-     * Só a estrutura: tabelas vazias (sem AUTO_INCREMENT acumulado),
-     * views e triggers.
+    /**
+     * Salva no servidor só a estrutura: tabelas vazias (sem AUTO_INCREMENT acumulado), views e triggers.
+     *
+     * Opções ($options, todas opcionais): 'connection' (nome no DbConnectionHelper ou driver), 'tables', 'schemas'
+     * (PostgreSQL), 'exclude', 'exclude_data', 'prefix_only', 'views' (padrão true), 'triggers' (padrão true),
+     * 'gzip' (padrão false), 'consistent' (snapshot único, padrão true), 'directory', 'file_name', 'save_copy' (só no download).
+     *
+     * @param array{connection?: string|object|null, tables?: string[], schemas?: string[], exclude?: string[], exclude_data?: string[], prefix_only?: bool, views?: bool, triggers?: bool, gzip?: bool, consistent?: bool, directory?: string, file_name?: string, save_copy?: bool} $options
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: string[]} Em sucesso, 'data' traz modo, banco, tabelas, views, triggers, linhas, snapshot, segundos, arquivo, caminho, bytes; em falha, modo e arquivo_parcial.
+     *
+     * @example $r = BackupDatabaseHelper::schema(); if ($r['success']) { echo $r['data']['caminho']; }
      */
     public static function schema(array $options = [])
     {
         return self::save(self::SCHEMA, $options);
     }
 
-    /*
-     * Estrutura + dados.
+    /**
+     * Salva no servidor a estrutura e todos os dados.
+     *
+     * Mesmas opções de schema().
+     *
+     * @param array{connection?: string|object|null, tables?: string[], schemas?: string[], exclude?: string[], exclude_data?: string[], prefix_only?: bool, views?: bool, triggers?: bool, gzip?: bool, consistent?: bool, directory?: string, file_name?: string, save_copy?: bool} $options
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: string[]} Mesmo formato de schema().
+     *
+     * @example BackupDatabaseHelper::full(['connection' => 'erp', 'gzip' => true]);
      */
     public static function full(array $options = [])
     {
         return self::save(self::FULL, $options);
     }
 
+    /**
+     * Salva um backup no servidor no modo informado. O arquivo nasce como .parcial e só ganha o nome final ao terminar.
+     *
+     * Nunca lança: erros voltam em success = false (e vão para o log). Nunca sobrescreve arquivos.
+     *
+     * @param string $mode BackupDatabaseHelper::SCHEMA ('schema', 'estrutura', 'structure') ou ::FULL ('full', 'completo', 'data').
+     * @param array{connection?: string|object|null, tables?: string[], schemas?: string[], exclude?: string[], exclude_data?: string[], prefix_only?: bool, views?: bool, triggers?: bool, gzip?: bool, consistent?: bool, directory?: string, file_name?: string, save_copy?: bool} $options Mesmas opções de schema().
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: string[]} Mesmo formato de schema().
+     */
     public static function save($mode, array $options = [])
     {
         $started = microtime(true);
@@ -223,25 +277,40 @@ class BackupDatabaseHelper
     // Download
     // ------------------------------------------------------------------
 
+    /**
+     * Envia a estrutura direto para o navegador (veja download()). Chame PlatformHelper::close() depois.
+     *
+     * @param array{connection?: string|object|null, tables?: string[], schemas?: string[], exclude?: string[], exclude_data?: string[], prefix_only?: bool, views?: bool, triggers?: bool, gzip?: bool, consistent?: bool, directory?: string, file_name?: string, save_copy?: bool} $options Mesmas opções de schema(), mais 'save_copy'.
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: string[]} Em sucesso, 'data' traz o resumo, 'arquivo' e (com save_copy) 'copia'.
+     */
     public static function downloadSchema(array $options = [])
     {
         return self::download(self::SCHEMA, $options);
     }
 
+    /**
+     * Envia estrutura + dados direto para o navegador (veja download()). Chame PlatformHelper::close() depois.
+     *
+     * @param array{connection?: string|object|null, tables?: string[], schemas?: string[], exclude?: string[], exclude_data?: string[], prefix_only?: bool, views?: bool, triggers?: bool, gzip?: bool, consistent?: bool, directory?: string, file_name?: string, save_copy?: bool} $options Mesmas opções de schema(), mais 'save_copy'.
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: string[]} Em sucesso, 'data' traz o resumo, 'arquivo' e (com save_copy) 'copia'.
+     *
+     * @example BackupDatabaseHelper::downloadFull(['gzip' => true, 'save_copy' => true]); PlatformHelper::close();
+     */
     public static function downloadFull(array $options = [])
     {
         return self::download(self::FULL, $options);
     }
 
-    /*
-     * Envia o backup direto para o navegador, gerando enquanto lê o banco
-     * (não guarda tudo na memória). Com 'save_copy' => true, grava ao
-     * mesmo tempo uma cópia no servidor.
+    /**
+     * Envia o backup direto para o navegador, gerando enquanto lê o banco (não guarda tudo na memória).
      *
-     * Erros de validação (tabela inexistente, banco não suportado) voltam
-     * no resultado antes de qualquer cabeçalho ser enviado. Se o banco
-     * falhar no meio do envio, o arquivo termina com um aviso
-     * "BACKUP INCOMPLETO".
+     * Com 'save_copy' => true grava ao mesmo tempo uma cópia no servidor. Erros de validação (tabela inexistente,
+     * banco não suportado) voltam no resultado antes de qualquer cabeçalho; se o banco falhar no meio do envio, o
+     * arquivo termina com o aviso "BACKUP INCOMPLETO". Nunca lança. Depois chame PlatformHelper::close().
+     *
+     * @param string $mode BackupDatabaseHelper::SCHEMA ou ::FULL (aceita os mesmos apelidos de save()).
+     * @param array{connection?: string|object|null, tables?: string[], schemas?: string[], exclude?: string[], exclude_data?: string[], prefix_only?: bool, views?: bool, triggers?: bool, gzip?: bool, consistent?: bool, directory?: string, file_name?: string, save_copy?: bool} $options Mesmas opções de schema(), mais 'save_copy'.
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: string[]} Em sucesso, 'data' traz o resumo, 'arquivo' e (com save_copy) 'copia'; em falha, modo e copia_parcial.
      */
     public static function download($mode, array $options = [])
     {
@@ -322,9 +391,15 @@ class BackupDatabaseHelper
     // Consulta
     // ------------------------------------------------------------------
 
-    /*
-     * Tabelas e views do banco, com tipo, engine, linhas (estimativa do
-     * MySQL) e tamanho. Útil para escolher o que entra no backup.
+    /**
+     * Tabelas e views do banco, com tipo, engine, linhas (estimativa) e tamanho. Útil para escolher o que entra no backup.
+     *
+     * No PostgreSQL 'nome' vem como 'schema.tabela' fora do schema public e 'engine' é null; 'linhas_aprox' é null
+     * quando a contagem é desconhecida.
+     *
+     * @param array{connection?: string|object|null, schemas?: string[]} $options 'connection' escolhe o banco; 'schemas' vale só no PostgreSQL.
+     * @return array<int, array{nome: string, tipo: string, engine: string|null, linhas_aprox: int|null, tamanho_bytes: int}> 'tipo' é 'tabela' ou 'view'.
+     * @throws InvalidArgumentException Se a conexão não estiver registrada.
      */
     public static function tables(array $options = [])
     {
@@ -611,8 +686,14 @@ class BackupDatabaseHelper
                     }
                 }
 
+                $views = [];
+
                 foreach ($plan['views'] as $view) {
-                    self::write($writer, self::createView($db, $view));
+                    $views[$view] = self::createView($db, $view);
+                }
+
+                foreach (self::orderViews($views) as $sql) {
+                    self::write($writer, $sql);
                     $stats['views']++;
                 }
 
@@ -707,6 +788,52 @@ class BackupDatabaseHelper
         $sql = preg_replace('/^(CREATE\s.*?\bVIEW)\s+/is', '$1 /*M!100103 IF NOT EXISTS */ ', $sql, 1);
 
         return "--\n-- View " . $view . "\n--\n\n" . $sql . ";\n\n";
+    }
+
+    /*
+     * O MySQL lista as views em ordem alfabética; uma view que lê outra
+     * precisa vir depois dela, senão a restauração falha. A dependência é
+     * achada pelo nome entre crases na definição (SHOW CREATE VIEW sempre
+     * usa crases). Num ciclo (não deveria existir), mantém a ordem original.
+     */
+    private static function orderViews(array $views)
+    {
+        $deps = [];
+
+        foreach ($views as $name => $sql) {
+            $body = substr($sql, strpos($sql, ' AS ') ?: 0);
+
+            foreach (array_keys($views) as $other) {
+                if ($other !== $name && strpos($body, '`' . str_replace('`', '``', $other) . '`') !== false) {
+                    $deps[$name][] = $other;
+                }
+            }
+        }
+
+        $ordered = [];
+        $pending = array_keys($views);
+
+        while ($pending) {
+            $progress = false;
+
+            foreach ($pending as $i => $name) {
+                if (!isset($deps[$name]) || !array_diff($deps[$name], array_keys($ordered))) {
+                    $ordered[$name] = $views[$name];
+                    unset($pending[$i]);
+                    $progress = true;
+                }
+            }
+
+            if (!$progress) {
+                foreach ($pending as $name) {
+                    $ordered[$name] = $views[$name];
+                }
+
+                break;
+            }
+        }
+
+        return $ordered;
     }
 
     private static function createTrigger($db, $trigger)

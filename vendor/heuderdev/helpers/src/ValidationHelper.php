@@ -5,6 +5,13 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
     die('Acesso restrito.');
 }
 
+/**
+ * Valida um array de dados contra regras declarativas ('required|cpf|max_length:150') e devolve
+ * todas as mensagens de erro em português. Suporta campos aninhados ('itens.*.qtd'), regras
+ * personalizadas (closure/callable) e regras que consultam o banco (unique, exists).
+ *
+ * @see docs/validation-helper.html
+ */
 class ValidationHelper
 {
     private static $messages = array(
@@ -1303,6 +1310,14 @@ class ValidationHelper
         );
     }
 
+    /**
+     * Troca o texto padrão de regras (vale para todas as validações seguintes, até o fim da requisição).
+     *
+     * Use :field, :value, :min, :max, :other e :date nos textos. Não é desfeito por reset().
+     *
+     * @param array<string, string> $messages Mapa regra => texto. Ex.: ['required' => 'Preencha :field.'].
+     * @return void
+     */
     public static function setMessages(array $messages)
     {
         self::$messages = array_merge(
@@ -1311,6 +1326,12 @@ class ValidationHelper
         );
     }
 
+    /**
+     * Define mensagens personalizadas que valem até reset(): por regra ('required') ou por campo e regra ('email.required').
+     *
+     * @param array<string, string> $messages Mapa 'regra' ou 'campo.regra' => texto.
+     * @return void
+     */
     public static function setCustomMessages(array $messages)
     {
         self::$customMessages = array_merge(
@@ -1319,6 +1340,12 @@ class ValidationHelper
         );
     }
 
+    /**
+     * Define os rótulos legíveis dos campos usados no lugar do nome técnico nas mensagens (:field). Valem até reset().
+     *
+     * @param array<string, string> $labels Mapa campo => rótulo. Ex.: ['cpf' => 'CPF'].
+     * @return void
+     */
     public static function setLabels(array $labels)
     {
         self::$labels = array_merge(
@@ -1327,12 +1354,34 @@ class ValidationHelper
         );
     }
 
+    /**
+     * Limpa as mensagens personalizadas e os rótulos definidos por setCustomMessages() e setLabels().
+     *
+     * Não desfaz setMessages().
+     *
+     * @return void
+     */
     public static function reset()
     {
         self::$customMessages = array();
         self::$labels = array();
     }
 
+    /**
+     * Valida $data contra $rules e devolve o resultado completo (todas as regras de todos os campos).
+     *
+     * Campo vazio só passa pelas regras de presença (required, required_if, required_with, accepted).
+     * As mensagens e rótulos passados aqui valem só nesta chamada. Nunca lança: um erro interno vira '_system' em errors.
+     *
+     * @param array<string, mixed> $data Dados a validar (ex.: $_POST ou o resultado do InputHelper).
+     * @param array<string, string|array<int|string, mixed>> $rules Mapa campo => regras. Texto 'required|cpf|max_length:150',
+     *                                                               lista ['required', 'email'] ou 'regra' => parâmetros/closure.
+     * @param array<string, string> $messages Mensagens personalizadas ('regra' ou 'campo.regra' => texto).
+     * @param array<string, string> $labels Rótulos dos campos (campo => rótulo).
+     * @return array{valid: bool, errors: array<string, string[]>, first_error: string|null}
+     *
+     * @example $r = ValidationHelper::validate($_POST, ['email' => 'required|email']); if (!$r['valid']) echo $r['first_error'];
+     */
     public static function validate(array $data, array $rules, array $messages = array(), array $labels = array())
     {
         $oldMessages = self::$customMessages;
@@ -1415,17 +1464,17 @@ class ValidationHelper
         }
     }
 
-    /*
-     * Regras, mensagens e rótulos prontos para o Vigia.js (js/vigia.js),
-     * para declarar as regras uma vez só, no PHP:
+    /**
+     * Monta as regras, mensagens e rótulos prontos para o Vigia.js (js/vigia.js), declarando as regras uma só vez, no PHP.
      *
-     *     <form data-vigia='<?php echo htmlspecialchars(json_encode(
-     *         ValidationHelper::clientConfig($regras, $mensagens, $rotulos)
-     *     ), ENT_QUOTES, 'UTF-8'); ?>'>
+     * Ficam de fora as regras com closure/callable e as que só o servidor confere (unique, exists, callback).
+     * O servidor continua validando tudo no envio: a validação no navegador é conforto, não segurança.
+     * Uso: <form data-vigia='<?php echo htmlspecialchars(json_encode(ValidationHelper::clientConfig($regras)), ENT_QUOTES, 'UTF-8'); ?>'>
      *
-     * Ficam de fora as regras com closure/callable e as que só o servidor
-     * confere (unique, exists, callback). O servidor continua validando
-     * tudo no envio: a validação no navegador é conforto, não segurança.
+     * @param array<string, string|array<int|string, mixed>> $rules Mesmas regras de validate().
+     * @param array<string, string> $messages Mensagens personalizadas.
+     * @param array<string, string> $labels Rótulos dos campos.
+     * @return array{rules: object, messages: object, labels: object} Objetos (stdClass) prontos para json_encode().
      */
     public static function clientConfig(array $rules, array $messages = array(), array $labels = array())
     {
@@ -1473,6 +1522,12 @@ class ValidationHelper
         );
     }
 
+    /**
+     * Primeira mensagem de erro de um array de erros, ou null se não houver.
+     *
+     * @param array<string, string[]> $errors O campo 'errors' de validate().
+     * @return string|null
+     */
     public static function firstError(array $errors)
     {
         foreach ($errors as $fieldErrors) {
@@ -1484,6 +1539,15 @@ class ValidationHelper
         return null;
     }
 
+    /**
+     * Diz se os dados passaram em todas as regras.
+     *
+     * @param array<string, mixed> $data Dados a validar.
+     * @param array<string, string|array<int|string, mixed>> $rules Regras (como em validate()).
+     * @param array<string, string> $messages Mensagens personalizadas.
+     * @param array<string, string> $labels Rótulos dos campos.
+     * @return bool true se válido.
+     */
     public static function passes(array $data, array $rules, array $messages = array(), array $labels = array())
     {
         $result = self::validate(
@@ -1496,6 +1560,15 @@ class ValidationHelper
         return $result['valid'];
     }
 
+    /**
+     * Inverso de passes(): diz se alguma regra falhou.
+     *
+     * @param array<string, mixed> $data Dados a validar.
+     * @param array<string, string|array<int|string, mixed>> $rules Regras (como em validate()).
+     * @param array<string, string> $messages Mensagens personalizadas.
+     * @param array<string, string> $labels Rótulos dos campos.
+     * @return bool true se inválido.
+     */
     public static function fails(array $data, array $rules, array $messages = array(), array $labels = array())
     {
         return !self::passes(
@@ -1506,16 +1579,34 @@ class ValidationHelper
         );
     }
 
+    /**
+     * Valida um CPF (com ou sem máscara; confere os dígitos verificadores).
+     *
+     * @param mixed $cpf CPF a validar.
+     * @return bool
+     */
     public static function cpf($cpf)
     {
         return self::validateCpf($cpf);
     }
 
+    /**
+     * Valida um CNPJ (com ou sem máscara; confere os dígitos verificadores).
+     *
+     * @param mixed $cnpj CNPJ a validar.
+     * @return bool
+     */
     public static function cnpj($cnpj)
     {
         return self::validateCnpj($cnpj);
     }
 
+    /**
+     * Valida o formato de um e-mail (filter_var FILTER_VALIDATE_EMAIL).
+     *
+     * @param mixed $email E-mail a validar.
+     * @return bool
+     */
     public static function email($email)
     {
         return filter_var(
@@ -1524,16 +1615,35 @@ class ValidationHelper
         ) !== false;
     }
 
+    /**
+     * Valida se o texto é uma data real no formato indicado.
+     *
+     * @param mixed $date Data a validar.
+     * @param string $format Formato do DateTime. Padrão 'Y-m-d'.
+     * @return bool
+     */
     public static function date($date, $format = 'Y-m-d')
     {
         return self::isDate($date, $format);
     }
 
+    /**
+     * Valida se é um upload válido (entrada de $_FILES com arquivo enviado sem erro).
+     *
+     * @param mixed $file Entrada de $_FILES.
+     * @return bool
+     */
     public static function file($file)
     {
         return self::validateFile($file);
     }
 
+    /**
+     * Valida se é um upload de imagem válido.
+     *
+     * @param mixed $file Entrada de $_FILES.
+     * @return bool
+     */
     public static function image($file)
     {
         return self::validateImage($file);

@@ -11,6 +11,8 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  * Gerenciador analítico de carregamento de helpers do Joomla.
  * Resolve a árvore de dependências de forma topológica, garantindo que
  * cada classe seja incluída na sequência correta (ex: DbConnectionHelper antes de DbTransactionHelper, etc.).
+ *
+ * @see docs/include-helper.html
  */
 class IncludeHelper
 {
@@ -18,7 +20,7 @@ class IncludeHelper
      * Tabela de dependências diretas de cada helper no projeto.
      * Mapeado analiticamente com base no uso interno e dependências físicas.
      *
-     * @var array
+     * @var array<string, string[]>
      */
     private static $dependencies = array(
         'PlatformHelper'      => array(),
@@ -60,7 +62,7 @@ class IncludeHelper
     /**
      * Mapeamento de nome de arquivo para nome de classe interna (caso difira).
      *
-     * @var array
+     * @var array<string, string>
      */
     private static $classMap = array(
         'ChunkUploadHelper' => 'ChunkHelper'
@@ -70,7 +72,7 @@ class IncludeHelper
      * Classes declaradas em um arquivo cujo nome difere do nome da classe
      * (classe => arquivo), usadas pelo autoloader para achar o arquivo certo.
      *
-     * @var array
+     * @var array<string, string>
      */
     private static $autoloadMap = array(
         'ChunkHelper'           => 'ChunkUploadHelper',
@@ -94,15 +96,16 @@ class IncludeHelper
     /**
      * Lista de arquivos fisicamente incluídos nesta execução.
      *
-     * @var array
+     * @var array<string, bool>
      */
     private static $included = array();
 
     /**
      * Carrega um ou mais helpers resolvendo todas as suas dependências na ordem analítica correta.
      *
-     * @param string|array $helpers Nome do helper ou array de nomes.
-     * @return array Lista de todos os helpers que foram ativados/incluídos (incluindo as dependências).
+     * @param string|string[] $helpers Nome do helper ou array de nomes.
+     * @return string[] Lista de todos os helpers que foram ativados/incluídos (incluindo as dependências).
+     * @throws RuntimeException Se houver dependência cíclica, arquivo ausente ou classe não declarada.
      */
     public static function load($helpers)
     {
@@ -128,7 +131,8 @@ class IncludeHelper
     /**
      * Carrega de forma topológica absoluta TODOS os helpers do ecossistema.
      *
-     * @return array Lista de todos os helpers carregados.
+     * @return string[] Lista de todos os helpers carregados.
+     * @throws RuntimeException Se houver dependência cíclica, arquivo ausente ou classe não declarada.
      */
     public static function loadAll()
     {
@@ -158,6 +162,7 @@ class IncludeHelper
      *
      * @param string $class Nome da classe solicitada.
      * @return void
+     * @throws RuntimeException Se houver dependência cíclica, arquivo ausente ou classe não declarada.
      */
     public static function autoload($class)
     {
@@ -172,7 +177,7 @@ class IncludeHelper
      * Retorna a lista de dependências diretas de um determinado helper.
      *
      * @param string $helper Nome do helper.
-     * @return array
+     * @return string[] Nomes dos helpers dos quais ele depende (vazio se desconhecido).
      */
     public static function getDependencies($helper)
     {
@@ -182,7 +187,8 @@ class IncludeHelper
     /**
      * Retorna a ordem topológica completa (sequência correta de carregamento) de todos os helpers.
      *
-     * @return array
+     * @return string[]
+     * @throws RuntimeException Se houver dependência cíclica.
      */
     public static function getTopologicalOrder()
     {

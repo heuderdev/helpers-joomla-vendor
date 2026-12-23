@@ -5,44 +5,75 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
     die('Acesso restrito.');
 }
 
-/*
- * Camada de compatibilidade dos helpers de arquivo, log e exportação.
+/**
+ * Camada de compatibilidade dos helpers de arquivo, log e exportação: funciona em Joomla 3 a 6, Laravel e PHP puro.
  *
- * Descobre onde está rodando e usa o recurso nativo de cada ambiente:
- * - Joomla 3, 4, 5 e 6: JFile/JFolder/JLog/JFactory (Joomla 3) ou as
- *   classes com namespace (Joomla 4+), exatamente como antes;
- * - Laravel: base_path(), storage_path('logs'), url(), DB e auth();
- * - PHP puro: funções nativas, PDO informado em setPdo() e caminhos
- *   configuráveis.
+ * Detecta onde está rodando (_JEXEC definido: Joomla; app() do Laravel ativo: Laravel; senão PHP puro) e usa o
+ * recurso nativo de cada ambiente (JFile/JFolder/JLog/JFactory, base_path()/storage_path(), ou funções nativas e PDO).
+ * Para forçar a plataforma: PlatformHelper::setPlatform('php').
  *
- * Detecção: _JEXEC definido → Joomla; app() do Laravel ativo → Laravel;
- * senão PHP puro. Para forçar: PlatformHelper::setPlatform('php').
+ * @see docs/platform-helper.html
  */
 class PlatformHelper
 {
+    /**
+     * @var string Plataforma 'joomla'.
+     */
     const JOOMLA = 'joomla';
 
+    /**
+     * @var string Plataforma 'laravel'.
+     */
     const LARAVEL = 'laravel';
 
+    /**
+     * @var string Plataforma 'php' (PHP puro).
+     */
     const PHP = 'php';
 
-    // Mesmos valores das constantes do JLog / Joomla\CMS\Log\Log.
+    /**
+     * @var int Prioridade de log 1 (mesmo valor do JLog).
+     */
     const LOG_EMERGENCY = 1;
 
+    /**
+     * @var int Prioridade de log 2 (mesmo valor do JLog).
+     */
     const LOG_ALERT = 2;
 
+    /**
+     * @var int Prioridade de log 4 (mesmo valor do JLog).
+     */
     const LOG_CRITICAL = 4;
 
+    /**
+     * @var int Prioridade de log 8 (mesmo valor do JLog).
+     */
     const LOG_ERROR = 8;
 
+    /**
+     * @var int Prioridade de log 16 (mesmo valor do JLog).
+     */
     const LOG_WARNING = 16;
 
+    /**
+     * @var int Prioridade de log 32 (mesmo valor do JLog).
+     */
     const LOG_NOTICE = 32;
 
+    /**
+     * @var int Prioridade de log 64 (mesmo valor do JLog).
+     */
     const LOG_INFO = 64;
 
+    /**
+     * @var int Prioridade de log 128 (mesmo valor do JLog).
+     */
     const LOG_DEBUG = 128;
 
+    /**
+     * @var int Máscara com todas as prioridades de log (mesmo valor do JLog::ALL).
+     */
     const LOG_ALL = 30719;
 
     private static $platform = null;
@@ -78,6 +109,13 @@ class PlatformHelper
      * Ambiente
      * ================================================================= */
 
+    /**
+     * Força a plataforma em vez de detectá-la.
+     *
+     * @param string $platform 'joomla', 'laravel' ou 'php'.
+     * @return void
+     * @throws InvalidArgumentException Se for outro valor.
+     */
     public static function setPlatform($platform)
     {
         $platform = strtolower(trim((string) $platform));
@@ -91,6 +129,11 @@ class PlatformHelper
         self::$platform = $platform;
     }
 
+    /**
+     * Plataforma atual: 'joomla' (_JEXEC definido), 'laravel' (app() ativo) ou 'php'.
+     *
+     * @return string Uma das constantes JOOMLA, LARAVEL, PHP.
+     */
     public static function platform()
     {
         if (self::$platform !== null) {
@@ -108,17 +151,31 @@ class PlatformHelper
         return self::$platform;
     }
 
+    /**
+     * Informa se está rodando no Joomla.
+     *
+     * @return bool
+     */
     public static function isJoomla()
     {
         return self::platform() === self::JOOMLA;
     }
 
+    /**
+     * Informa se está rodando no Laravel.
+     *
+     * @return bool
+     */
     public static function isLaravel()
     {
         return self::platform() === self::LARAVEL;
     }
 
-    // Versão principal do Joomla (3, 4, 5, 6...) ou 0 fora do Joomla.
+    /**
+     * Versão principal do Joomla (3, 4, 5, 6...) ou 0 fora do Joomla.
+     *
+     * @return int
+     */
     public static function joomlaVersion()
     {
         if (!self::isJoomla()) {
@@ -203,7 +260,13 @@ class PlatformHelper
      * Caminhos e URLs
      * ================================================================= */
 
-    // Raiz permitida para os arquivos (JPATH_SITE no Joomla, base_path() no Laravel).
+    /**
+     * Define a raiz permitida para os arquivos (por padrão JPATH_SITE no Joomla, base_path() no Laravel).
+     *
+     * @param string $path Pasta existente.
+     * @return void
+     * @throws InvalidArgumentException Se a pasta não existir.
+     */
     public static function setRootPath($path)
     {
         $real = realpath((string) $path);
@@ -217,6 +280,11 @@ class PlatformHelper
         self::$rootPath = self::normalizePath($real);
     }
 
+    /**
+     * Raiz permitida para os arquivos: a de setRootPath(), JPATH_SITE (Joomla), base_path() (Laravel), DOCUMENT_ROOT ou o diretório atual (PHP puro).
+     *
+     * @return string
+     */
     public static function rootPath()
     {
         if (self::$rootPath !== null) {
@@ -238,12 +306,22 @@ class PlatformHelper
         return getcwd();
     }
 
-    // URL da raiz do site, sempre terminando em "/" (como o Uri::root() do Joomla).
+    /**
+     * Define a URL da raiz do site; é guardada sempre terminando em '/'.
+     *
+     * @param string $url Ex.: 'https://exemplo.com'.
+     * @return void
+     */
     public static function setRootUrl($url)
     {
         self::$rootUrl = rtrim((string) $url, '/') . '/';
     }
 
+    /**
+     * URL da raiz do site, sempre terminando em '/' (como o Uri::root() do Joomla; url('/') no Laravel; esquema + host no PHP puro).
+     *
+     * @return string
+     */
     public static function rootUrl()
     {
         if (self::$rootUrl !== null) {
@@ -275,10 +353,15 @@ class PlatformHelper
             '/';
     }
 
-    /*
-     * Pasta servida na web e a URL dela. No PHP puro, as pastas
-     * informadas aqui substituem o padrão (só elas geram URL); no Joomla
-     * e no Laravel elas se somam às pastas públicas do framework.
+    /**
+     * Registra uma pasta servida na web e a URL dela, usada por url().
+     *
+     * No PHP puro, as pastas informadas aqui substituem o padrão (só elas geram URL); no Joomla e no Laravel elas se somam às pastas públicas do framework.
+     *
+     * @param string $path Pasta existente.
+     * @param string $url URL base dessa pasta.
+     * @return void
+     * @throws InvalidArgumentException Se a pasta não existir.
      */
     public static function addPublicPath($path, $url)
     {
@@ -296,7 +379,12 @@ class PlatformHelper
         );
     }
 
-    // URL pública de um arquivo absoluto, ou null se ele não está numa pasta servida na web.
+    /**
+     * URL pública de um arquivo absoluto, ou null se ele não está numa pasta servida na web.
+     *
+     * @param string $absolutePath Caminho absoluto do arquivo.
+     * @return string|null
+     */
     public static function url($absolutePath)
     {
         $path = realpath((string) $absolutePath);
@@ -352,12 +440,22 @@ class PlatformHelper
         return $paths;
     }
 
+    /**
+     * Define a pasta padrão de logs (por padrão log_path do Joomla, storage/logs do Laravel, <raiz>/logs no PHP puro).
+     *
+     * @param string $path
+     * @return void
+     */
     public static function setLogPath($path)
     {
         self::$logPath = rtrim(str_replace('\\', '/', (string) $path), '/');
     }
 
-    // Pasta padrão de logs: log_path do Joomla, storage/logs do Laravel, <raiz>/logs no PHP puro.
+    /**
+     * Pasta padrão de logs: a de setLogPath(), log_path do Joomla, storage/logs do Laravel ou <raiz>/logs no PHP puro.
+     *
+     * @return string
+     */
     public static function logPath()
     {
         if (self::$logPath !== null) {
@@ -416,18 +514,32 @@ class PlatformHelper
      * Data e usuário
      * ================================================================= */
 
-    // Data e hora atuais em UTC no formato do banco (igual ao Factory::getDate()->toSql()).
+    /**
+     * Data e hora atuais em UTC no formato do banco (igual ao Factory::getDate()->toSql() do Joomla).
+     *
+     * @return string 'Y-m-d H:i:s'.
+     */
     public static function nowSql()
     {
         return gmdate('Y-m-d H:i:s');
     }
 
-    // Função que devolve o id do usuário logado (PHP puro).
+    /**
+     * Define a função que devolve o ID do usuário logado (usada por userId(); útil no PHP puro).
+     *
+     * @param callable(): (int|string|null) $resolver
+     * @return void
+     */
     public static function setUserResolver(callable $resolver)
     {
         self::$userResolver = $resolver;
     }
 
+    /**
+     * ID do usuário logado, ou null se não houver (ou se der erro): resolvedor próprio, Joomla (getIdentity()/getUser()) ou auth()->id() no Laravel.
+     *
+     * @return int|null
+     */
     public static function userId()
     {
         try {
@@ -474,10 +586,14 @@ class PlatformHelper
      * Requisição
      * ================================================================= */
 
-    /*
+    /**
      * Arquivo(s) enviados num campo, no formato do $_FILES (lista quando o campo é múltiplo).
-     * No Joomla, $raw = true pula o InputFilter::isSafeFile(), que descarta em silêncio
-     * ZIP/RAR/GZ legítimos (ver InputHelper::file()). Fora do Joomla não há esse filtro.
+     *
+     * No Joomla, $raw = true pula o InputFilter::isSafeFile(), que descarta em silêncio ZIP/RAR/GZ legítimos (ver InputHelper::file()). Fora do Joomla não há esse filtro.
+     *
+     * @param string $fieldName Nome do campo do formulário.
+     * @param bool $raw Só no Joomla: não filtrar o arquivo.
+     * @return array<int|string, mixed>|null Dados do arquivo (name, type, tmp_name, error, size) ou lista deles; null se não houver.
      */
     public static function uploadedFiles($fieldName, $raw = false)
     {
@@ -566,7 +682,11 @@ class PlatformHelper
         return $result;
     }
 
-    // Encerra a requisição (no Joomla pelo próprio app, para fechar a sessão direito).
+    /**
+     * Encerra a requisição (no Joomla pelo próprio app, para fechar a sessão direito; senão exit).
+     *
+     * @return never
+     */
     public static function close()
     {
         $factory = self::joomlaMethod('factory', 'getApplication');
@@ -582,17 +702,30 @@ class PlatformHelper
      * Banco de dados
      * ================================================================= */
 
-    // Conexão usada no PHP puro (no Joomla e no Laravel vem do framework).
+    /**
+     * Define a conexão PDO usada por queryRows() no PHP puro (no Joomla e no Laravel vem do framework).
+     *
+     * @param PDO $pdo
+     * @return void
+     */
     public static function setPdo(PDO $pdo)
     {
         self::$pdo = $pdo;
     }
 
-    /*
+    /**
      * Linhas de uma consulta como arrays associativos.
+     *
      * - Joomla: string SQL ou objeto de query do Joomla;
      * - Laravel: string SQL, array(sql, bindings) ou Query/Eloquent Builder;
      * - PHP puro: string SQL ou array(sql, bindings), no PDO de setPdo().
+     *
+     * @param string|array{0: string, 1?: array<int|string, mixed>}|object $query Consulta.
+     * @param int $offset Linhas a pular (veja a observação do limite).
+     * @param int $limit Máximo de linhas; 0 = sem limite.
+     * @return array<int, array<string, mixed>> Linhas.
+     * @throws InvalidArgumentException Se a query for vazia ou inválida (Laravel e PHP puro).
+     * @throws RuntimeException No PHP puro, se setPdo() não foi chamado.
      */
     public static function queryRows($query, $offset = 0, $limit = 0)
     {
@@ -683,6 +816,12 @@ class PlatformHelper
      * Arquivos e pastas (mesmo comportamento do JFile/JFolder)
      * ================================================================= */
 
+    /**
+     * Informa se o arquivo existe (JFile::exists no Joomla, is_file fora dele).
+     *
+     * @param string $path
+     * @return bool
+     */
     public static function fileExists($path)
     {
         $class = self::joomlaMethod('file', 'exists');
@@ -694,6 +833,12 @@ class PlatformHelper
         return is_file((string) $path);
     }
 
+    /**
+     * Informa se a pasta existe (JFolder::exists no Joomla, is_dir fora dele).
+     *
+     * @param string $path
+     * @return bool
+     */
     public static function folderExists($path)
     {
         $class = self::joomlaMethod('folder', 'exists');
@@ -705,6 +850,13 @@ class PlatformHelper
         return is_dir((string) $path);
     }
 
+    /**
+     * Cria a pasta (e as pais), com a permissão exata pedida; true se já existir.
+     *
+     * @param string $path
+     * @param int $mode Permissão octal, ex.: 0755.
+     * @return bool
+     */
     public static function folderCreate($path, $mode = 0755)
     {
         $class = self::joomlaMethod('folder', 'create');
@@ -727,6 +879,12 @@ class PlatformHelper
         return $created || is_dir($path);
     }
 
+    /**
+     * Apaga um ou mais arquivos.
+     *
+     * @param string|string[] $path Arquivo ou lista de arquivos.
+     * @return bool false se algum não existir ou não puder ser apagado.
+     */
     public static function fileDelete($path)
     {
         $class = self::joomlaMethod('file', 'delete');
@@ -752,6 +910,12 @@ class PlatformHelper
         return true;
     }
 
+    /**
+     * Apaga a pasta e tudo que tem dentro (recursivo); links simbólicos não são seguidos.
+     *
+     * @param string $path
+     * @return bool
+     */
     public static function folderDelete($path)
     {
         $class = self::joomlaMethod('folder', 'delete');
@@ -791,6 +955,13 @@ class PlatformHelper
         return @rmdir($path);
     }
 
+    /**
+     * Copia um arquivo.
+     *
+     * @param string $source
+     * @param string $destination
+     * @return bool
+     */
     public static function fileCopy($source, $destination)
     {
         $class = self::joomlaMethod('file', 'copy');
@@ -802,6 +973,13 @@ class PlatformHelper
         return is_readable((string) $source) && @copy($source, $destination);
     }
 
+    /**
+     * Move ou renomeia um arquivo.
+     *
+     * @param string $source
+     * @param string $destination
+     * @return bool
+     */
     public static function fileMove($source, $destination)
     {
         $class = self::joomlaMethod('file', 'move');
@@ -813,11 +991,15 @@ class PlatformHelper
         return is_readable((string) $source) && @rename($source, $destination);
     }
 
-    // Move o arquivo recebido por upload (sem as checagens extras do Joomla, que o helper já faz).
-    /*
-     * $allowUnsafe = true pula o InputFilter::isSafeFile() que o File::upload()
-     * do CMS roda de novo ao mover (o mesmo que descarta ZIP/RAR/GZ legítimos).
-     * Só para arquivos já validados pelo UploadMaster.
+    /**
+     * Move o arquivo recebido por upload (sem as checagens extras do Joomla, que o helper já faz).
+     *
+     * $allowUnsafe = true pula o InputFilter::isSafeFile() que o File::upload() do CMS roda de novo ao mover (o mesmo que descarta ZIP/RAR/GZ legítimos). Só para arquivos já validados pelo UploadMaster.
+     *
+     * @param string $source Caminho temporário (tmp_name).
+     * @param string $destination Caminho final.
+     * @param bool $allowUnsafe Só no Joomla do CMS: pular a checagem de arquivo inseguro.
+     * @return bool
      */
     public static function fileUpload($source, $destination, $allowUnsafe = false)
     {
@@ -845,6 +1027,12 @@ class PlatformHelper
         return true;
     }
 
+    /**
+     * Deixa um nome de arquivo seguro (sem caracteres especiais, '..' ou ponto inicial), como o JFile::makeSafe.
+     *
+     * @param string $fileName
+     * @return string
+     */
     public static function makeSafe($fileName)
     {
         $class = self::joomlaMethod('file', 'makeSafe');
@@ -874,6 +1062,12 @@ class PlatformHelper
         ));
     }
 
+    /**
+     * Remove de um caminho os caracteres não permitidos, como o JFolder::makeSafe.
+     *
+     * @param string $path
+     * @return string
+     */
     public static function folderMakeSafe($path)
     {
         $class = self::joomlaMethod('folder', 'makeSafe');
@@ -889,6 +1083,12 @@ class PlatformHelper
         );
     }
 
+    /**
+     * Extensão do arquivo (sem o ponto), ou '' se não houver.
+     *
+     * @param string $fileName
+     * @return string
+     */
     public static function getExt($fileName)
     {
         $class = self::joomlaMethod('file', 'getExt');
@@ -909,6 +1109,12 @@ class PlatformHelper
         return strpbrk($extension, '/\\') === false ? $extension : '';
     }
 
+    /**
+     * Nome do arquivo sem a extensão.
+     *
+     * @param string $fileName
+     * @return string
+     */
     public static function stripExt($fileName)
     {
         $class = self::joomlaMethod('file', 'stripExt');
@@ -920,6 +1126,17 @@ class PlatformHelper
         return preg_replace('#\.[^.]*$#', '', (string) $fileName);
     }
 
+    /**
+     * Lista arquivos de uma pasta (mesmos parâmetros do JFolder::files).
+     *
+     * @param string $path Pasta.
+     * @param string $filter Expressão regular do nome.
+     * @param bool|int $recurse true (ou profundidade) para entrar nas subpastas.
+     * @param bool $full true devolve caminhos completos.
+     * @param string[] $exclude Nomes ignorados.
+     * @param string[] $excludeFilter Expressões regulares de nomes ignorados.
+     * @return string[]|false Lista ordenada, ou false se a pasta não existir (fora do Joomla).
+     */
     public static function files($path, $filter = '.', $recurse = false, $full = false, array $exclude = array('.svn', 'CVS', '.DS_Store', '__MACOSX'), array $excludeFilter = array('^\..*', '.*~'))
     {
         $class = self::joomlaMethod('folder', 'files');
@@ -931,6 +1148,17 @@ class PlatformHelper
         return self::items($path, $filter, $recurse, $full, $exclude, $excludeFilter, true);
     }
 
+    /**
+     * Lista subpastas de uma pasta (mesmos parâmetros do JFolder::folders).
+     *
+     * @param string $path Pasta.
+     * @param string $filter Expressão regular do nome.
+     * @param bool|int $recurse true (ou profundidade) para entrar nas subpastas.
+     * @param bool $full true devolve caminhos completos.
+     * @param string[] $exclude Nomes ignorados.
+     * @param string[] $excludeFilter Expressões regulares de nomes ignorados.
+     * @return string[]|false Lista ordenada, ou false se a pasta não existir (fora do Joomla).
+     */
     public static function folders($path, $filter = '.', $recurse = false, $full = false, array $exclude = array('.svn', 'CVS', '.DS_Store', '__MACOSX'), array $excludeFilter = array('^\..*'))
     {
         $class = self::joomlaMethod('folder', 'folders');
@@ -1012,9 +1240,15 @@ class PlatformHelper
      * Log (mesmas opções do JLog::addLogger / JLog::add)
      * ================================================================= */
 
-    /*
-     * Registra um arquivo de log para as prioridades e categorias dadas.
-     * Opções usadas: text_file, text_file_path, text_entry_format.
+    /**
+     * Registra um arquivo de log para as prioridades e categorias dadas (como JLog::addLogger).
+     *
+     * Opções usadas: 'text_file', 'text_file_path', 'text_entry_format'.
+     *
+     * @param array<string, mixed> $options Opções do log.
+     * @param int $priorities Máscara de prioridades (LOG_*).
+     * @param string[] $categories Categorias; vazio = todas.
+     * @return void
      */
     public static function addLogger(array $options, $priorities = self::LOG_ALL, array $categories = array())
     {
@@ -1047,9 +1281,15 @@ class PlatformHelper
         );
     }
 
-    /*
-     * Grava a mensagem nos logs registrados para a prioridade e a categoria.
+    /**
+     * Grava a mensagem nos logs registrados para a prioridade e a categoria (como JLog::add).
+     *
      * Fora do Joomla, sem log registrado, grava em <logPath>/<categoria>.php.
+     *
+     * @param string $message
+     * @param int $priority Uma das constantes LOG_*.
+     * @param string $category
+     * @return void
      */
     public static function log($message, $priority = self::LOG_INFO, $category = '')
     {

@@ -23,16 +23,29 @@ if (!defined('_JEXEC') && isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVE
  * (ArrayObject, Joomla Registry).
  */
 
+/**
+ * Manipulação de arrays e objetos com caminho em notação de ponto ('a.b.c'), além de
+ * utilitários para coleções de registros (pluck, groupBy, sortBy, where...).
+ *
+ * Funciona com arrays, stdClass, objetos com propriedades públicas, __get/__isset e ArrayAccess.
+ *
+ * @see docs/array-helper.html
+ */
 class ArrayHelper
 {
     // ------------------------------------------------------------------
     // Conversão
     // ------------------------------------------------------------------
 
-    /*
-     * Array (ou objeto) para stdClass. Com $recursivo, sub-arrays
-     * associativos viram objetos; listas continuam arrays se
-     * $preservarListas for true.
+    /**
+     * Array (ou objeto) para stdClass. Com $recursivo, sub-arrays associativos viram objetos;
+     * listas continuam arrays se $preservarListas for true.
+     *
+     * @param array|object $dados Dados a converter.
+     * @param bool $recursivo Converte também os níveis internos.
+     * @param bool $preservarListas Mantém listas como array quando recursivo.
+     * @return object
+     * @throws InvalidArgumentException Se $dados não for array nem objeto.
      */
     public static function toObject(
         $dados,
@@ -69,8 +82,14 @@ class ArrayHelper
         return $objeto;
     }
 
-    /*
+    /**
      * Lista de registros (arrays) para lista de objetos, mantendo as chaves.
+     *
+     * @param array<int|string, array|object> $registros Registros a converter.
+     * @param bool $recursivo Converte também os níveis internos.
+     * @param bool $preservarListas Mantém listas como array quando recursivo.
+     * @return array<int|string, object>
+     * @throws InvalidArgumentException Se algum registro não for array nem objeto.
      */
     public static function toObjects(
         array $registros,
@@ -104,14 +123,16 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
-     * Array ou qualquer objeto para array. Aceita stdClass, objetos com
-     * toArray() (Registry, models), Traversable, JsonSerializable e objetos
-     * comuns (propriedades públicas).
+    /**
+     * Array ou qualquer objeto para array. Aceita stdClass, objetos com toArray() (Registry, models),
+     * Traversable, JsonSerializable e objetos comuns (propriedades públicas).
      *
-     * Com $recursivo, converte também os níveis internos. Datas, enums e
-     * closures são mantidos como estão; referências circulares também,
-     * para não entrar em loop.
+     * Com $recursivo, converte também os níveis internos. Datas, enums e closures são mantidos
+     * como estão; referências circulares também, para não entrar em loop.
+     *
+     * @param mixed $dados Array ou objeto.
+     * @param bool $recursivo Converte também os níveis internos.
+     * @return array<int|string, mixed>
      */
     public static function toArray($dados, $recursivo = false)
     {
@@ -120,8 +141,11 @@ class ArrayHelper
         return self::toArrayInternal($dados, (bool) $recursivo, $pilha);
     }
 
-    /*
+    /**
      * true para [0 => .., 1 => .., 2 => ..] (chaves sequenciais desde 0).
+     *
+     * @param array<int|string, mixed> $dados
+     * @return bool
      */
     public static function isList(array $dados)
     {
@@ -146,9 +170,16 @@ class ArrayHelper
     // Acesso por caminho
     // ------------------------------------------------------------------
 
-    /*
-     * Valor no caminho ou $padrao. $padrao pode ser uma Closure, chamada
-     * só quando necessário.
+    /**
+     * Valor no caminho ou $padrao. $padrao pode ser uma Closure, chamada só quando necessário.
+     *
+     * Com $caminho null devolve $dados inteiro. '*' percorre todos os itens daquele nível.
+     *
+     * @param mixed $dados Array ou objeto.
+     * @param string|int|string[]|null $caminho 'a.b.c', inteiro ou lista de segmentos.
+     * @param mixed|Closure $padrao Valor (ou Closure que o devolve) quando o caminho não existe.
+     * @return mixed
+     * @example ArrayHelper::get($dados, 'cliente.endereco.cidade', '-');
      */
     public static function get($dados, $caminho, $padrao = null)
     {
@@ -165,9 +196,14 @@ class ArrayHelper
         return self::getBySegments($dados, self::segments($caminho), $padrao);
     }
 
-    /*
+    /**
      * true se o caminho existir, mesmo que o valor seja null.
+     *
      * Com '*', todos os itens daquele nível precisam ter o restante.
+     *
+     * @param mixed $dados Array ou objeto.
+     * @param string|int|string[]|null $caminho 'a.b.c', inteiro ou lista de segmentos (null devolve false).
+     * @return bool
      */
     public static function has($dados, $caminho)
     {
@@ -184,10 +220,15 @@ class ArrayHelper
         return self::hasBySegments($dados, self::segments($caminho));
     }
 
-    /*
-     * Grava $valor no caminho, criando os níveis que faltarem (array
-     * dentro de array, stdClass dentro de objeto). Altera $dados e
-     * também o devolve.
+    /**
+     * Grava $valor no caminho, criando os níveis que faltarem (array dentro de array, stdClass
+     * dentro de objeto). Altera $dados e também o devolve.
+     *
+     * @param mixed $dados Array ou objeto (por referência); null vira [].
+     * @param string|int|string[]|null $caminho Caminho de destino; null substitui $dados inteiro.
+     * @param mixed $valor Valor a gravar.
+     * @return mixed Os próprios $dados, já alterados.
+     * @example ArrayHelper::set($dados, 'cliente.nome', 'Ana');
      */
     public static function set(&$dados, $caminho, $valor)
     {
@@ -219,8 +260,12 @@ class ArrayHelper
         return $dados;
     }
 
-    /*
+    /**
      * Remove o caminho, se existir. Altera $dados e também o devolve.
+     *
+     * @param mixed $dados Array ou objeto (por referência).
+     * @param string|int|string[]|null $caminho Caminho a remover.
+     * @return mixed Os próprios $dados, já alterados.
      */
     public static function forget(&$dados, $caminho)
     {
@@ -248,8 +293,12 @@ class ArrayHelper
     // Seleção de chaves
     // ------------------------------------------------------------------
 
-    /*
+    /**
      * Só as chaves pedidas (aceita caminhos com ponto). Devolve array.
+     *
+     * @param mixed $dados Array ou objeto.
+     * @param string|int|array<int, string|int> $chaves Chave ou lista de chaves/caminhos.
+     * @return array<int|string, mixed>
      */
     public static function only($dados, $chaves)
     {
@@ -271,9 +320,14 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
+    /**
      * Tudo menos as chaves informadas (aceita caminhos com ponto).
-     * Objetos são clonados (cópia rasa) para não alterar o original.
+     *
+     * Objetos são clonados, inclusive os que estão no caminho removido, para não alterar o original.
+     *
+     * @param mixed $dados Array ou objeto.
+     * @param string|int|array<int, string|int> $chaves Chave ou lista de chaves/caminhos a remover.
+     * @return mixed Mesmo tipo de $dados, sem as chaves.
      */
     public static function except($dados, $chaves)
     {
@@ -282,6 +336,12 @@ class ArrayHelper
         }
 
         foreach ((array) $chaves as $chave) {
+            $valor = null;
+
+            if ($chave !== null && !self::readLiteral($dados, $chave, $valor)) {
+                self::detachPath($dados, self::segments($chave));
+            }
+
             self::forget($dados, $chave);
         }
 
@@ -292,9 +352,14 @@ class ArrayHelper
     // Coleções de registros
     // ------------------------------------------------------------------
 
-    /*
-     * Valores de um campo em cada registro. $caminho e $chavePor aceitam
-     * caminho ou Closure($registro, $chave).
+    /**
+     * Valores de um campo em cada registro. $caminho e $chavePor aceitam caminho ou Closure($registro, $chave).
+     *
+     * @param array<int|string, array|object> $registros Registros.
+     * @param string|int|string[]|Closure $caminho Campo (ou Closure) com o valor desejado.
+     * @param string|int|string[]|Closure|null $chavePor Campo (ou Closure) usado como chave do resultado.
+     * @return array<int|string, mixed>
+     * @example ArrayHelper::pluck($pedidos, 'id');
      */
     public static function pluck(
         array $registros,
@@ -325,8 +390,12 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
+    /**
      * Indexa os registros pelo valor do campo (o último vence).
+     *
+     * @param array<int|string, array|object> $registros Registros.
+     * @param string|int|string[]|Closure $caminho Campo (ou Closure) usado como chave.
+     * @return array<int|string, array|object>
      */
     public static function keyBy(array $registros, $caminho)
     {
@@ -347,9 +416,14 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
-     * Agrupa os registros pelo valor do campo. Null vira '', bool vira 0/1,
-     * enums e datas viram texto.
+    /**
+     * Agrupa os registros pelo valor do campo. Null vira '', bool vira 0/1, enums e datas viram texto.
+     *
+     * @param array<int|string, array|object> $registros Registros.
+     * @param string|int|string[]|Closure $caminho Campo (ou Closure) usado para agrupar.
+     * @param bool $preservarChaves Mantém as chaves originais dentro de cada grupo.
+     * @return array<int|string, array<int|string, array|object>>
+     * @example ArrayHelper::groupBy($pedidos, 'status');
      */
     public static function groupBy(
         array $registros,
@@ -381,8 +455,13 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
+    /**
      * Primeiro item (ou o primeiro que passar no filtro).
+     *
+     * @param array<int|string, mixed> $dados Itens.
+     * @param callable(mixed $valor, int|string $chave): bool|null $filtro Teste opcional.
+     * @param mixed|Closure $padrao Valor (ou Closure) devolvido quando nada passa.
+     * @return mixed
      */
     public static function first(
         array $dados,
@@ -398,10 +477,16 @@ class ArrayHelper
         return self::value($padrao);
     }
 
-    /*
-     * Registros cujo campo é igual a $valor. Por padrão a comparação é
-     * estrita (===); passe $estrito = false para comparar '5' com 5, como
-     * acontece com valores vindos do banco.
+    /**
+     * Registros cujo campo é igual a $valor. Por padrão a comparação é estrita (===); passe
+     * $estrito = false para comparar '5' com 5, como acontece com valores vindos do banco.
+     *
+     * @param array<int|string, array|object> $registros Registros.
+     * @param string|int|string[]|Closure $caminho Campo (ou Closure) a comparar.
+     * @param mixed $valor Valor esperado.
+     * @param bool $preservarChaves Mantém as chaves originais.
+     * @param bool $estrito Compara com === (true) ou == (false).
+     * @return array<int|string, array|object>
      */
     public static function where(
         array $registros,
@@ -410,32 +495,25 @@ class ArrayHelper
         $preservarChaves = false,
         $estrito = true
     ) {
-        $resultado = [];
-
-        foreach ($registros as $chave => $registro) {
-            if (!self::has($registro, $caminho)) {
-                continue;
-            }
-
-            $atual = self::get($registro, $caminho);
-
-            if ($estrito ? $atual !== $valor : $atual != $valor) {
-                continue;
-            }
-
-            if ($preservarChaves) {
-                $resultado[$chave] = $registro;
-            } else {
-                $resultado[] = $registro;
-            }
-        }
-
-        return $resultado;
+        return self::filterRecords(
+            $registros,
+            $caminho,
+            function ($atual) use ($valor, $estrito) {
+                return $estrito ? $atual === $valor : $atual == $valor;
+            },
+            $preservarChaves
+        );
     }
 
-    /*
-     * Registros cujo campo está na lista. Não estrito por padrão, porque
-     * valores do banco costumam vir como texto.
+    /**
+     * Registros cujo campo está na lista. Não estrito por padrão, porque valores do banco costumam vir como texto.
+     *
+     * @param array<int|string, array|object> $registros Registros.
+     * @param string|int|string[]|Closure $caminho Campo (ou Closure) a comparar.
+     * @param array<int, mixed> $valores Valores aceitos.
+     * @param bool $preservarChaves Mantém as chaves originais.
+     * @param bool $estrito Usa in_array estrito.
+     * @return array<int|string, array|object>
      */
     public static function whereIn(
         array $registros,
@@ -454,6 +532,16 @@ class ArrayHelper
         );
     }
 
+    /**
+     * Registros cujo campo não está na lista (inclui os que não têm o campo).
+     *
+     * @param array<int|string, array|object> $registros Registros.
+     * @param string|int|string[]|Closure $caminho Campo (ou Closure) a comparar.
+     * @param array<int, mixed> $valores Valores excluídos.
+     * @param bool $preservarChaves Mantém as chaves originais.
+     * @param bool $estrito Usa in_array estrito.
+     * @return array<int|string, array|object>
+     */
     public static function whereNotIn(
         array $registros,
         $caminho,
@@ -472,8 +560,13 @@ class ArrayHelper
         );
     }
 
-    /*
+    /**
      * Registros cujo campo é null ou não existe.
+     *
+     * @param array<int|string, array|object> $registros Registros.
+     * @param string|int|string[]|Closure $caminho Campo (ou Closure) a testar.
+     * @param bool $preservarChaves Mantém as chaves originais.
+     * @return array<int|string, array|object>
      */
     public static function whereNull(array $registros, $caminho, $preservarChaves = false)
     {
@@ -488,6 +581,14 @@ class ArrayHelper
         );
     }
 
+    /**
+     * Registros cujo campo existe e não é null.
+     *
+     * @param array<int|string, array|object> $registros Registros.
+     * @param string|int|string[]|Closure $caminho Campo (ou Closure) a testar.
+     * @param bool $preservarChaves Mantém as chaves originais.
+     * @return array<int|string, array|object>
+     */
     public static function whereNotNull(array $registros, $caminho, $preservarChaves = false)
     {
         return self::filterRecords(
@@ -500,15 +601,18 @@ class ArrayHelper
         );
     }
 
-    /*
-     * Filtro com operador:
-     *   =, ==, ===, !=, <>, !==, <, <=, >, >=,
-     *   in, not in, between, not between (valor = [min, max]),
-     *   like, not like (% e _ como no SQL, sem diferenciar maiúsculas),
-     *   contains, starts with, ends with.
+    /**
+     * Filtro com operador: =, ==, ===, !=, <>, !==, <, <=, >, >=, in, not in, between,
+     * not between (valor = [min, max]), like, not like (% e _ como no SQL, sem diferenciar
+     * maiúsculas), contains, starts with, ends with.
      *
-     *   ArrayHelper::whereCompare($pedidos, 'total', '>=', 100);
-     *   ArrayHelper::whereCompare($clientes, 'nome', 'like', 'ana%');
+     * @param array<int|string, array|object> $registros Registros.
+     * @param string|int|string[]|Closure $caminho Campo (ou Closure) a comparar.
+     * @param string $operador Um dos operadores acima.
+     * @param mixed $valor Valor de comparação (lista para in/between).
+     * @param bool $preservarChaves Mantém as chaves originais.
+     * @return array<int|string, array|object>
+     * @example ArrayHelper::whereCompare($pedidos, 'total', '>=', 100);
      */
     public static function whereCompare(
         array $registros,
@@ -529,8 +633,13 @@ class ArrayHelper
         );
     }
 
-    /*
+    /**
      * Último item (ou o último que passar no filtro).
+     *
+     * @param array<int|string, mixed> $dados Itens.
+     * @param callable(mixed $valor, int|string $chave): bool|null $filtro Teste opcional.
+     * @param mixed|Closure $padrao Valor (ou Closure) devolvido quando nada passa.
+     * @return mixed
      */
     public static function last(
         array $dados,
@@ -544,9 +653,15 @@ class ArrayHelper
         return self::first(array_reverse($dados, true), $filtro, $padrao);
     }
 
-    /*
-     * Ordena registros por um campo ou Closure. Estável: empates mantêm a
-     * ordem original. Null fica antes de qualquer valor.
+    /**
+     * Ordena registros por um campo ou Closure. Estável: empates mantêm a ordem original.
+     * Null fica antes de qualquer valor.
+     *
+     * @param array<int|string, array|object> $registros Registros.
+     * @param string|int|string[]|Closure $caminho Campo (ou Closure) de ordenação.
+     * @param bool $decrescente true para ordem decrescente.
+     * @param bool $preservarChaves Mantém as chaves originais.
+     * @return array<int|string, array|object>
      */
     public static function sortBy(
         array $registros,
@@ -561,10 +676,14 @@ class ArrayHelper
         );
     }
 
-    /*
-     * Ordena por vários campos:
-     *   ArrayHelper::sortByMany($r, ['status' => 'asc', 'total' => 'desc']);
-     * Para usar Closure ou caminho em array: [[fn ($r) => ..., 'desc']].
+    /**
+     * Ordena por vários campos. Para usar Closure ou caminho em array: [[fn ($r) => ..., 'desc']].
+     *
+     * @param array<int|string, array|object> $registros Registros.
+     * @param array<int|string, string|array{0: mixed, 1?: string}> $criterios ['campo' => 'asc'|'desc'] ou [[campo, direção]].
+     * @param bool $preservarChaves Mantém as chaves originais.
+     * @return array<int|string, array|object>
+     * @example ArrayHelper::sortByMany($r, ['status' => 'asc', 'total' => 'desc']);
      */
     public static function sortByMany(
         array $registros,
@@ -625,9 +744,13 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
-     * Remove duplicados (pelo valor ou por um campo/Closure). Mantém o
-     * primeiro e as chaves originais.
+    /**
+     * Remove duplicados (pelo valor ou por um campo/Closure). Mantém o primeiro e as chaves originais.
+     *
+     * @param array<int|string, mixed> $dados Itens.
+     * @param string|int|string[]|Closure|null $caminho Campo (ou Closure) a comparar; null compara o item inteiro.
+     * @param bool $estrito Comparação estrita.
+     * @return array<int|string, mixed>
      */
     public static function unique(array $dados, $caminho = null, $estrito = false)
     {
@@ -648,9 +771,12 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
-     * Soma de um campo (ou dos próprios valores, se $caminho for null).
-     * Ignora valores não numéricos.
+    /**
+     * Soma de um campo (ou dos próprios valores, se $caminho for null). Ignora valores não numéricos.
+     *
+     * @param array<int|string, mixed> $registros Registros ou valores.
+     * @param string|int|string[]|Closure|null $caminho Campo (ou Closure) a somar.
+     * @return int|float
      */
     public static function sum(array $registros, $caminho = null)
     {
@@ -663,8 +789,12 @@ class ArrayHelper
         return $total;
     }
 
-    /*
+    /**
      * Média de um campo; null se não houver valores numéricos.
+     *
+     * @param array<int|string, mixed> $registros Registros ou valores.
+     * @param string|int|string[]|Closure|null $caminho Campo (ou Closure).
+     * @return int|float|null
      */
     public static function avg(array $registros, $caminho = null)
     {
@@ -673,6 +803,13 @@ class ArrayHelper
         return $valores === [] ? null : array_sum($valores) / count($valores);
     }
 
+    /**
+     * Menor valor numérico de um campo; null se não houver valores numéricos.
+     *
+     * @param array<int|string, mixed> $registros Registros ou valores.
+     * @param string|int|string[]|Closure|null $caminho Campo (ou Closure).
+     * @return int|float|null
+     */
     public static function min(array $registros, $caminho = null)
     {
         $valores = self::numericValues($registros, $caminho);
@@ -680,6 +817,13 @@ class ArrayHelper
         return $valores === [] ? null : min($valores);
     }
 
+    /**
+     * Maior valor numérico de um campo; null se não houver valores numéricos.
+     *
+     * @param array<int|string, mixed> $registros Registros ou valores.
+     * @param string|int|string[]|Closure|null $caminho Campo (ou Closure).
+     * @return int|float|null
+     */
     public static function max(array $registros, $caminho = null)
     {
         $valores = self::numericValues($registros, $caminho);
@@ -687,8 +831,12 @@ class ArrayHelper
         return $valores === [] ? null : max($valores);
     }
 
-    /*
+    /**
      * Quantidade de registros por valor do campo: ['ativo' => 3, 'inativo' => 1].
+     *
+     * @param array<int|string, mixed> $registros Registros ou valores.
+     * @param string|int|string[]|Closure|null $caminho Campo (ou Closure); null conta o próprio valor.
+     * @return array<int|string, int>
      */
     public static function countBy(array $registros, $caminho = null)
     {
@@ -705,8 +853,12 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
+    /**
      * Divide em [os que passam, os que não passam], mantendo as chaves.
+     *
+     * @param array<int|string, mixed> $dados Itens.
+     * @param callable(mixed $valor, int|string $chave): bool $filtro Teste.
+     * @return array{0: array<int|string, mixed>, 1: array<int|string, mixed>}
      */
     public static function partition(array $dados, callable $filtro)
     {
@@ -724,8 +876,12 @@ class ArrayHelper
         return [$passam, $naoPassam];
     }
 
-    /*
+    /**
      * array_map que mantém as chaves e passa ($valor, $chave).
+     *
+     * @param array<int|string, mixed> $dados Itens.
+     * @param callable(mixed $valor, int|string $chave): mixed $callback Transformação.
+     * @return array<int|string, mixed>
      */
     public static function map(array $dados, callable $callback)
     {
@@ -738,9 +894,13 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
+    /**
      * O callback devolve [chave => valor]; os pares são juntados.
-     *   ArrayHelper::mapWithKeys($r, fn ($x) => [$x['id'] => $x['nome']]);
+     *
+     * @param array<int|string, mixed> $dados Itens.
+     * @param callable(mixed $valor, int|string $chave): array<int|string, mixed> $callback Devolve os pares.
+     * @return array<int|string, mixed>
+     * @example ArrayHelper::mapWithKeys($r, fn ($x) => [$x['id'] => $x['nome']]);
      */
     public static function mapWithKeys(array $dados, callable $callback)
     {
@@ -755,9 +915,13 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
-     * Só alguns campos de cada registro (útil antes de exportar ou
-     * devolver em API). Mantém as chaves dos registros.
+    /**
+     * Só alguns campos de cada registro (útil antes de exportar ou devolver em API).
+     * Mantém as chaves dos registros.
+     *
+     * @param array<int|string, array|object> $registros Registros.
+     * @param string|int|array<int, string|int> $campos Campo ou lista de campos/caminhos.
+     * @return array<int|string, array<int|string, mixed>>
      */
     public static function select(array $registros, $campos)
     {
@@ -770,10 +934,16 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
-     * Monta uma árvore a partir de registros com id/parent_id
-     * (categorias, menus, comentários). Registros cujo pai não existe
-     * ficam na raiz. Arrays recebem a chave $filhos; objetos, a propriedade.
+    /**
+     * Monta uma árvore a partir de registros com id/parent_id (categorias, menus, comentários).
+     * Registros cujo pai não existe ficam na raiz. Arrays recebem a chave $filhos; objetos, a propriedade.
+     *
+     * @param array<int|string, array|object> $registros Registros planos.
+     * @param string|int $campoId Campo do id.
+     * @param string|int $campoPai Campo do id do pai.
+     * @param string $filhos Nome da chave/propriedade que recebe os filhos.
+     * @param mixed $raiz Valor do pai que marca a raiz (null por padrão).
+     * @return array<int, array|object> Nós da raiz, com os filhos aninhados.
      */
     public static function toTree(
         array $registros,
@@ -807,7 +977,8 @@ class ArrayHelper
             if (
                 $pai === $raiz
                 || $chavePai === null
-                || $chavePai === $id
+                // Comparado como texto: o banco devolve '5' e a chave do array vira 5.
+                || (string) $chavePai === (string) $id
                 || !array_key_exists($chavePai, $nos)
             ) {
                 $arvore[] = &$nos[$id];
@@ -826,9 +997,12 @@ class ArrayHelper
     // Estrutura
     // ------------------------------------------------------------------
 
-    /*
-     * Achata em notação de ponto: ['a' => ['b' => 1]] -> ['a.b' => 1].
-     * Arrays vazios ficam como [] na chave correspondente.
+    /**
+     * Achata em notação de ponto: ['a' => ['b' => 1]] -> ['a.b' => 1]. Arrays vazios ficam como [].
+     *
+     * @param mixed $dados Array ou objeto.
+     * @param string $prefixo Prefixo das chaves (uso interno da recursão).
+     * @return array<string, mixed>
      */
     public static function dot($dados, $prefixo = '')
     {
@@ -851,8 +1025,11 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
+    /**
      * Inverso de dot(): ['a.b' => 1] -> ['a' => ['b' => 1]].
+     *
+     * @param array<string|int, mixed> $dados Chaves em notação de ponto.
+     * @return array<string|int, mixed>
      */
     public static function undot(array $dados)
     {
@@ -865,8 +1042,12 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
+    /**
      * Achata em uma lista simples de valores, até a profundidade informada.
+     *
+     * @param array<int|string, mixed> $dados Array aninhado.
+     * @param int|float $profundidade Níveis a achatar (INF = todos).
+     * @return array<int, mixed>
      */
     public static function flatten(array $dados, $profundidade = INF)
     {
@@ -896,18 +1077,24 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
+    /**
      * Junta uma lista de arrays em um só: [[1, 2], [3]] -> [1, 2, 3].
+     *
+     * @param array<int|string, mixed> $dados Lista de arrays.
+     * @return array<int, mixed>
      */
     public static function collapse(array $dados)
     {
         return self::flatten($dados, 1);
     }
 
-    /*
-     * Mescla recursiva sem o efeito do array_merge_recursive (que
-     * transforma valores repetidos em listas). Chaves de texto são
-     * substituídas/mescladas; chaves numéricas são acrescentadas.
+    /**
+     * Mescla recursiva sem o efeito do array_merge_recursive (que transforma valores repetidos
+     * em listas). Chaves de texto são substituídas/mescladas; chaves numéricas são acrescentadas.
+     *
+     * @param array<int|string, mixed> $base Array base.
+     * @param array<int|string, mixed> ...$outros Arrays mesclados por cima, em ordem.
+     * @return array<int|string, mixed>
      */
     public static function merge(array $base, array ...$outros)
     {
@@ -930,9 +1117,13 @@ class ArrayHelper
         return $base;
     }
 
-    /*
-     * Remove null e '' (e arrays que ficarem vazios, se pedido).
-     * Listas são reindexadas.
+    /**
+     * Remove null e '' (e arrays que ficarem vazios, se pedido). Listas são reindexadas.
+     *
+     * @param array<int|string, mixed> $dados Array a limpar.
+     * @param bool $removerArraysVazios Remove também arrays vazios.
+     * @param bool $recursivo Limpa também os sub-arrays.
+     * @return array<int|string, mixed>
      */
     public static function clean(array $dados, $removerArraysVazios = false, $recursivo = true)
     {
@@ -952,9 +1143,13 @@ class ArrayHelper
         return $lista ? array_values($dados) : $dados;
     }
 
-    /*
-     * Renomeia chaves: ['NUM_COOP' => 'num_coop']. Com $manterOutras =
-     * false, só as chaves mapeadas ficam.
+    /**
+     * Renomeia chaves: ['NUM_COOP' => 'num_coop']. Com $manterOutras = false, só as chaves mapeadas ficam.
+     *
+     * @param array<int|string, mixed> $dados Array de origem.
+     * @param array<int|string, string|int> $mapa Mapa chave antiga => chave nova.
+     * @param bool $manterOutras Mantém as chaves que não estão no mapa.
+     * @return array<int|string, mixed>
      */
     public static function renameKeys(array $dados, array $mapa, $manterOutras = true)
     {
@@ -971,9 +1166,14 @@ class ArrayHelper
         return $resultado;
     }
 
-    /*
-     * Chaves em minúsculas (CASE_LOWER) ou maiúsculas (CASE_UPPER),
-     * opcionalmente em todos os níveis. Suporta acentos.
+    /**
+     * Chaves em minúsculas (CASE_LOWER) ou maiúsculas (CASE_UPPER), opcionalmente em todos os níveis.
+     * Suporta acentos.
+     *
+     * @param array<int|string, mixed> $dados Array de origem.
+     * @param int $caixa CASE_LOWER ou CASE_UPPER.
+     * @param bool $recursivo Aplica também nos sub-arrays.
+     * @return array<int|string, mixed>
      */
     public static function changeKeyCase(array $dados, $caixa = CASE_LOWER, $recursivo = false)
     {
@@ -1000,8 +1200,13 @@ class ArrayHelper
     // Atalhos
     // ------------------------------------------------------------------
 
-    /*
+    /**
      * Lê e remove o caminho.
+     *
+     * @param mixed $dados Array ou objeto (por referência).
+     * @param string|int|string[]|null $caminho Caminho a ler e remover.
+     * @param mixed|Closure $padrao Valor (ou Closure) devolvido quando o caminho não existe.
+     * @return mixed
      */
     public static function pull(&$dados, $caminho, $padrao = null)
     {
@@ -1015,8 +1220,13 @@ class ArrayHelper
         return $valor;
     }
 
-    /*
+    /**
      * Grava só se o caminho ainda não existir.
+     *
+     * @param mixed $dados Array ou objeto (por referência).
+     * @param string|int|string[]|null $caminho Caminho de destino.
+     * @param mixed $valor Valor a gravar.
+     * @return mixed Os próprios $dados.
      */
     public static function add(&$dados, $caminho, $valor)
     {
@@ -1027,8 +1237,12 @@ class ArrayHelper
         return $dados;
     }
 
-    /*
+    /**
      * true se pelo menos um dos caminhos existir.
+     *
+     * @param mixed $dados Array ou objeto.
+     * @param array<int, string|int|string[]> $caminhos Caminhos a testar.
+     * @return bool
      */
     public static function hasAny($dados, array $caminhos)
     {
@@ -1041,8 +1255,12 @@ class ArrayHelper
         return false;
     }
 
-    /*
-     * true se todos os caminhos existirem.
+    /**
+     * true se todos os caminhos existirem (false para lista vazia).
+     *
+     * @param mixed $dados Array ou objeto.
+     * @param array<int, string|int|string[]> $caminhos Caminhos a testar.
+     * @return bool
      */
     public static function hasAll($dados, array $caminhos)
     {
@@ -1059,8 +1277,11 @@ class ArrayHelper
         return true;
     }
 
-    /*
+    /**
      * Garante um array: null -> [], escalar/objeto -> [valor].
+     *
+     * @param mixed $valor
+     * @return array<int|string, mixed>
      */
     public static function wrap($valor)
     {
@@ -1071,16 +1292,22 @@ class ArrayHelper
         return is_array($valor) ? $valor : [$valor];
     }
 
-    /*
+    /**
      * true se o array tiver chaves de texto ou fora de sequência.
+     *
+     * @param array<int|string, mixed> $dados
+     * @return bool
      */
     public static function isAssoc(array $dados)
     {
         return !self::isList($dados);
     }
 
-    /*
+    /**
      * true se o valor puder ser lido com get() (array ou objeto).
+     *
+     * @param mixed $valor
+     * @return bool
      */
     public static function accessible($valor)
     {
@@ -1180,12 +1407,13 @@ class ArrayHelper
                 return is_scalar($atual) && self::lowerText($valor) !== ''
                     && strpos(self::lowerText($atual), self::lowerText($valor)) !== false;
             case 'starts with':
-                return is_scalar($atual)
+                // Texto vazio não casa (como em contains).
+                return is_scalar($atual) && self::lowerText($valor) !== ''
                     && strpos(self::lowerText($atual), self::lowerText($valor)) === 0;
             case 'ends with':
                 $fim = self::lowerText($valor);
 
-                return is_scalar($atual)
+                return is_scalar($atual) && $fim !== ''
                     && substr(self::lowerText($atual), -strlen($fim)) === $fim;
         }
 
@@ -1566,6 +1794,32 @@ class ArrayHelper
             self::forgetBySegments($filho, $segmentos);
             self::writeKey($alvo, $segmento, $filho);
         }
+    }
+
+    /*
+     * Troca por cópias os objetos nos níveis intermediários do caminho,
+     * para que forget() não chegue ao objeto original (usado por except()).
+     */
+    private static function detachPath(&$alvo, array $segmentos)
+    {
+        if (count($segmentos) < 2) {
+            return;
+        }
+
+        $segmento = array_shift($segmentos);
+        $encontrado = false;
+        $filho = self::readKey($alvo, $segmento, $encontrado);
+
+        if (!$encontrado || (!is_array($filho) && !is_object($filho))) {
+            return;
+        }
+
+        if (is_object($filho)) {
+            $filho = clone $filho;
+        }
+
+        self::detachPath($filho, $segmentos);
+        self::writeKey($alvo, $segmento, $filho);
     }
 
     private static function readKey($dados, $chave, &$encontrado)

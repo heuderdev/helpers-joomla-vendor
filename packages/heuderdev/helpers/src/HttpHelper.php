@@ -13,10 +13,22 @@ defined('_JEXEC') or die;
  * Com 'throw' => true, lança HttpHelperException quando ok = false.
  */
 
+/**
+ * Exceção lançada por HttpHelper quando a opção 'throw' está ligada e a resposta não é ok.
+ *
+ * Guarda a resposta normalizada (getResponse()) e o status HTTP (getStatus()).
+ *
+ * @see docs/http-helper.html
+ */
 class HttpHelperException extends RuntimeException
 {
     private $response = array();
 
+    /**
+     * @param string $message Mensagem de erro para quem usa o sistema.
+     * @param array<string, mixed> $response Resposta normalizada do HttpHelper (usa a chave 'status' como código).
+     * @param Throwable|null $previous Exceção anterior.
+     */
     public function __construct($message, array $response = array(), $previous = null)
     {
         parent::__construct($message, isset($response['status']) ? (int) $response['status'] : 0, $previous);
@@ -24,17 +36,39 @@ class HttpHelperException extends RuntimeException
         $this->response = $response;
     }
 
+    /**
+     * Resposta normalizada que causou a exceção.
+     *
+     * @return array<string, mixed> Chaves: ok, status, headers, body, json, error, network_error, timeout, time_ms, attempts, url.
+     */
     public function getResponse()
     {
         return $this->response;
     }
 
+    /**
+     * Status HTTP da resposta (0 em falha de rede).
+     *
+     * @return int
+     */
     public function getStatus()
     {
         return isset($this->response['status']) ? (int) $this->response['status'] : 0;
     }
 }
 
+/**
+ * Chamadas HTTP a APIs externas (ERP, pagamento, frete, WhatsApp) com
+ * cURL: timeout sempre ligado, nova tentativa com espera crescente só
+ * quando é seguro, JSON de ida e volta, autenticação, log com segredos
+ * mascarados e proteção opcional contra SSRF.
+ *
+ * Nunca lança exceção por padrão: devolve a resposta normalizada
+ * (ok, status, headers, body, json, error, time_ms, attempts, url).
+ * Com 'throw' => true, lança HttpHelperException quando ok = false.
+ *
+ * @see docs/http-helper.html
+ */
 class HttpHelper
 {
     private static $defaults = array(
@@ -64,29 +98,51 @@ class HttpHelper
         'token', 'key', 'apikey', 'api_key', 'secret', 'password', 'senha', 'signature', 'sig', 'access_token', 'auth'
     );
 
-    /*
+    /**
      * Padrões de todas as chamadas: HttpHelper::setDefaults(array('timeout' => 10)).
+     *
+     * @param array<string, mixed> $defaults Opções que sobrescrevem os padrões (mesmas chaves de request()).
+     * @return void
      */
     public static function setDefaults(array $defaults)
     {
         self::$defaults = array_merge(self::$defaults, $defaults);
     }
 
+    /**
+     * Padrões atuais de todas as chamadas.
+     *
+     * @return array<string, mixed> Opções com seus valores (timeout, retries, verify, ...).
+     */
     public static function getDefaults()
     {
         return self::$defaults;
     }
 
-    /*
+    /**
      * Cliente com padrões próprios (URL base, autenticação, cabeçalhos):
      *   $erp = HttpHelper::client(array('base_url' => 'https://erp/api/v2', 'bearer' => $token));
      *   $erp->get('/pedidos', array('pagina' => 2));
+     *
+     * @param array<string, mixed> $defaults Opções fixas do cliente (mesmas chaves de request()).
+     * @return HttpClient
      */
     public static function client(array $defaults = array())
     {
         return new HttpClient($defaults);
     }
 
+    /**
+     * GET. $query é somada a $options['query'] e vai na URL.
+     *
+     * @param string $url URL completa (ou caminho, com 'base_url').
+     * @param array<string, mixed> $query Parâmetros da query string.
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada.
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
+     *
+     * @example $r = HttpHelper::get('https://api.exemplo.com/pedidos', array('pagina' => 2));
+     */
     public static function get($url, array $query = array(), array $options = array())
     {
         $options['query'] = array_merge(isset($options['query']) ? (array) $options['query'] : array(), $query);
@@ -94,38 +150,87 @@ class HttpHelper
         return self::request('GET', $url, $options);
     }
 
+    /**
+     * HEAD (sem corpo na resposta).
+     *
+     * @param string $url URL completa (ou caminho, com 'base_url').
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada.
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
+     */
     public static function head($url, array $options = array())
     {
         return self::request('HEAD', $url, $options);
     }
 
-    /*
-     * $body: array/objeto vira JSON; string vai como está. Para formulário
+    /**
+     * POST. $body: array/objeto vira JSON; string vai como está. Para formulário
      * use $options['form'], para upload $options['multipart'].
+     *
+     * @param string $url URL completa (ou caminho, com 'base_url').
+     * @param array<string, mixed>|object|string|null $body Corpo: array/objeto vira JSON, string vai como está.
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada.
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
+     *
+     * @example $r = HttpHelper::post($url, array('nome' => 'Ana'), array('bearer' => $token));
      */
     public static function post($url, $body = null, array $options = array())
     {
         return self::request('POST', $url, self::withBody($body, $options));
     }
 
+    /**
+     * PUT. $body: array/objeto vira JSON; string vai como está.
+     *
+     * @param string $url URL completa (ou caminho, com 'base_url').
+     * @param array<string, mixed>|object|string|null $body Corpo: array/objeto vira JSON, string vai como está.
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada.
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
+     */
     public static function put($url, $body = null, array $options = array())
     {
         return self::request('PUT', $url, self::withBody($body, $options));
     }
 
+    /**
+     * PATCH. $body: array/objeto vira JSON; string vai como está.
+     *
+     * @param string $url URL completa (ou caminho, com 'base_url').
+     * @param array<string, mixed>|object|string|null $body Corpo: array/objeto vira JSON, string vai como está.
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada.
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
+     */
     public static function patch($url, $body = null, array $options = array())
     {
         return self::request('PATCH', $url, self::withBody($body, $options));
     }
 
+    /**
+     * DELETE, com corpo opcional.
+     *
+     * @param string $url URL completa (ou caminho, com 'base_url').
+     * @param array<string, mixed>|object|string|null $body Corpo: array/objeto vira JSON, string vai como está.
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada.
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
+     */
     public static function delete($url, $body = null, array $options = array())
     {
         return self::request('DELETE', $url, self::withBody($body, $options));
     }
 
-    /*
+    /**
      * Baixa direto para um arquivo (memória constante). O arquivo só
      * aparece no destino quando o download termina com sucesso.
+     *
+     * @param string $url URL completa (ou caminho, com 'base_url').
+     * @param string $destination Caminho do arquivo de destino.
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada (body vem vazio).
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
      */
     public static function download($url, $destination, array $options = array())
     {
@@ -149,13 +254,21 @@ class HttpHelper
         return $options;
     }
 
-    /*
+    /**
+     * Requisição genérica; todos os outros métodos passam por aqui.
+     *
      * Opções: headers, query, json, form, multipart, body, bearer,
      * basic (array(usuario, senha)), timeout, connect_timeout (segundos),
      * retries, retry_delay, retry_max_delay (ms), retry_on, retry_post,
      * retry_after_max, follow_redirects (0 = não segue), verify,
      * ca_bundle, user_agent, block_private, sink, log, log_body,
      * log_category, throw, base_url.
+     *
+     * @param string $method Verbo HTTP ('GET', 'POST', ...).
+     * @param string $url URL completa (ou caminho, com 'base_url').
+     * @param array<string, mixed> $options Opções acima; sobrescrevem os padrões de setDefaults().
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada.
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
      */
     public static function request($method, $url, array $options = array())
     {
@@ -203,9 +316,12 @@ class HttpHelper
         return $response;
     }
 
-    /*
+    /**
      * true se o host resolve só para IPs públicos. Use quando a URL vem
      * de quem usa o sistema (webhook configurável, importar de URL).
+     *
+     * @param string $url URL a verificar.
+     * @return bool false se for interna, sem host ou não resolver.
      */
     public static function isPublicUrl($url)
     {
@@ -218,8 +334,11 @@ class HttpHelper
         }
     }
 
-    /*
+    /**
      * Texto curto para mostrar a quem usa o sistema.
+     *
+     * @param array<string, mixed> $response Resposta normalizada devolvida pelo HttpHelper.
+     * @return string Mensagem em português; '' se a resposta for ok.
      */
     public static function errorMessage(array $response)
     {
@@ -692,54 +811,128 @@ class HttpHelper
     }
 }
 
-/*
+/**
  * Cliente com padrões fixos (URL base, token, timeout) para uma API.
  * Criado por HttpHelper::client(); os métodos aceitam as mesmas opções.
+ *
+ * @see docs/http-helper.html
  */
 class HttpClient
 {
     private $defaults;
 
+    /**
+     * @param array<string, mixed> $defaults Opções fixas do cliente (mesmas chaves de HttpHelper::request()).
+     */
     public function __construct(array $defaults = array())
     {
         $this->defaults = $defaults;
     }
 
+    /**
+     * Novo cliente com as opções acrescentadas às atuais (o original não muda).
+     *
+     * @param array<string, mixed> $options Opções a somar (headers e query se somam).
+     * @return HttpClient
+     */
     public function withOptions(array $options)
     {
         return new HttpClient($this->merge($options));
     }
 
+    /**
+     * Requisição genérica com os padrões do cliente.
+     *
+     * @param string $method Verbo HTTP.
+     * @param string $path Caminho (com 'base_url') ou URL completa.
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada.
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
+     */
     public function request($method, $path, array $options = array())
     {
         return HttpHelper::request($method, $path, $this->merge($options));
     }
 
+    /**
+     * GET com os padrões do cliente.
+     *
+     * @param string $path Caminho (com 'base_url') ou URL completa.
+     * @param array<string, mixed> $query Parâmetros da query string.
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada.
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
+     */
     public function get($path, array $query = array(), array $options = array())
     {
         return HttpHelper::get($path, $query, $this->merge($options));
     }
 
+    /**
+     * POST com os padrões do cliente.
+     *
+     * @param string $path Caminho (com 'base_url') ou URL completa.
+     * @param array<string, mixed>|object|string|null $body Corpo: array/objeto vira JSON, string vai como está.
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada.
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
+     */
     public function post($path, $body = null, array $options = array())
     {
         return HttpHelper::post($path, $body, $this->merge($options));
     }
 
+    /**
+     * PUT com os padrões do cliente.
+     *
+     * @param string $path Caminho (com 'base_url') ou URL completa.
+     * @param array<string, mixed>|object|string|null $body Corpo: array/objeto vira JSON, string vai como está.
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada.
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
+     */
     public function put($path, $body = null, array $options = array())
     {
         return HttpHelper::put($path, $body, $this->merge($options));
     }
 
+    /**
+     * PATCH com os padrões do cliente.
+     *
+     * @param string $path Caminho (com 'base_url') ou URL completa.
+     * @param array<string, mixed>|object|string|null $body Corpo: array/objeto vira JSON, string vai como está.
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada.
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
+     */
     public function patch($path, $body = null, array $options = array())
     {
         return HttpHelper::patch($path, $body, $this->merge($options));
     }
 
+    /**
+     * DELETE com os padrões do cliente.
+     *
+     * @param string $path Caminho (com 'base_url') ou URL completa.
+     * @param array<string, mixed>|object|string|null $body Corpo: array/objeto vira JSON, string vai como está.
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada.
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
+     */
     public function delete($path, $body = null, array $options = array())
     {
         return HttpHelper::delete($path, $body, $this->merge($options));
     }
 
+    /**
+     * Baixa para um arquivo com os padrões do cliente.
+     *
+     * @param string $path Caminho (com 'base_url') ou URL completa.
+     * @param string $destination Caminho do arquivo de destino.
+     * @param array<string, mixed> $options Opções: headers, query, json, form, multipart, body, bearer, basic, timeout, connect_timeout, retries, retry_delay, retry_max_delay, retry_on, retry_post, retry_after_max, follow_redirects, verify, ca_bundle, user_agent, block_private, sink, log, log_body, log_category, throw, base_url (ver request()).
+     * @return array{ok: bool, status: int, headers: array<string, string>, body: string, json: mixed, error: string|null, network_error: bool, timeout: bool, time_ms: int, attempts: int, url: string} Resposta normalizada (body vem vazio).
+     * @throws HttpHelperException Só com 'throw' => true e ok = false.
+     */
     public function download($path, $destination, array $options = array())
     {
         return HttpHelper::download($path, $destination, $this->merge($options));

@@ -2,33 +2,37 @@
 
 defined('_JEXEC') or die;
 
-/*
- * Recebe webhooks (gateway de pagamento, ERP, WhatsApp, marketplace):
- * confere a assinatura (ou o token), descarta reenvios do mesmo evento,
- * guarda o evento e entrega para a fila ou para uma função, respondendo
- * rápido com o status HTTP que o remetente entende.
+/**
+ * Recebe webhooks (gateway de pagamento, ERP, WhatsApp, marketplace): confere a assinatura
+ * (ou o token), descarta reenvios do mesmo evento, guarda o evento e entrega para a fila ou
+ * para uma função, respondendo rápido com o status HTTP que o remetente entende.
  *
- *   public function webhookPagamento()
- *   {
- *       WebhookHelper::handle(array(
- *           'provider' => 'gateway',
- *           'secret' => $params->get('webhook_secret'),
- *           'signature_header' => 'X-Signature',
- *           'job' => 'processar_pagamento',      // QueueHelper: o job lê WebhookHelper::payload($id)
- *       ));
- *   }
+ *     public function webhookPagamento()
+ *     {
+ *         WebhookHelper::handle(array(
+ *             'provider' => 'gateway',
+ *             'secret' => $params->get('webhook_secret'),
+ *             'signature_header' => 'X-Signature',
+ *             'job' => 'processar_pagamento',      // QueueHelper: o job lê WebhookHelper::payload($id)
+ *         ));
+ *     }
  *
  * A tabela #__helpers_webhooks é criada sozinha (ou rode tables/webhookHelper.sql).
+ *
+ * @see docs/webhook-helper.html
  */
-
 class WebhookHelper
 {
+    /** @var string Evento gravado, ainda não entregue. */
     const STATUS_RECEIVED = 'recebido';
 
+    /** @var string Evento entregue à fila (QueueHelper). */
     const STATUS_QUEUED = 'na_fila';
 
+    /** @var string Evento processado com sucesso. */
     const STATUS_PROCESSED = 'processado';
 
+    /** @var string Falha ao entregar ou processar o evento (o reenvio do remetente tenta de novo). */
     const STATUS_FAILED = 'falhou';
 
     private static $table = '#__helpers_webhooks';
@@ -37,23 +41,25 @@ class WebhookHelper
 
     private static $tableReady = false;
 
-    /*
-     * Fluxo completo. Opções:
-     *  provider          nome do remetente (obrigatório; separa ids de remetentes diferentes)
-     *  secret            segredo do HMAC + signature_header (ex.: 'X-Signature'),
-     *                    prefix ('sha256='), encoding ('hex'|'base64'), algo ('sha256')
-     *  token / token_header   alternativa: token fixo num cabeçalho (comparado em tempo constante)
-     *  verify            alternativa: function ($body, $headers) => bool
-     *  id_path           caminho do id do evento no JSON (padrão 'id'; sem id usa o hash do corpo)
-     *  type_path         caminho do tipo do evento (padrão 'event', depois 'type')
-     *  job               tipo do job do QueueHelper (recebe array('webhook_id' => ...))
-     *  job_options       opções do QueueHelper::push()
-     *  handler           function ($payload, $record) executada na hora (no lugar do job)
-     *  respond           false: não responde (só devolve o resultado)
-     *  body / headers    para testes
+    /**
+     * Fluxo completo: confere a autenticidade, grava o evento, entrega (job ou handler) e responde ao remetente.
      *
-     * Devolve array('status' => 'queued'|'processed'|'duplicate'|'unauthorized'|'invalid'|'error',
-     * 'http' => código respondido, 'webhook_id' => id gravado, 'event_id', 'type').
+     * Opções: 'provider' (obrigatório; separa ids de remetentes diferentes); 'secret' + 'signature_header'
+     * (HMAC; com 'prefix' ex.: 'sha256=', 'encoding' 'hex'|'base64', 'algo' 'sha256'); alternativa 'token' +
+     * 'token_header' (comparado em tempo constante); alternativa 'verify' (function ($body, $headers): bool);
+     * 'id_path' (id do evento no JSON, padrão 'id'; sem id usa o hash do corpo); 'type_path' (padrão 'event',
+     * depois 'type'); 'job' (tipo do job do QueueHelper; recebe array('webhook_id' => ...)); 'job_options'
+     * (opções do QueueHelper::push()); 'handler' (function ($payload, $record) executada na hora, no lugar do job);
+     * 'respond' (false: não responde, só devolve o resultado); 'body' e 'headers' (para testes).
+     *
+     * Sem secret, token ou verify, o webhook é recusado (401). Responde com o status HTTP do resultado
+     * e, com a resposta padrão, encerra a requisição.
+     *
+     * @param array{provider: string, secret?: string, signature_header?: string, prefix?: string, encoding?: 'hex'|'base64', algo?: string, token?: string, token_header?: string, verify?: callable(string, array<string, string>): bool, id_path?: string, type_path?: string, job?: string, job_options?: array<string, mixed>, handler?: callable(array<string, mixed>, array<string, mixed>|null): mixed, respond?: bool, body?: string, headers?: array<string, string|string[]>} $options
+     * @return array{status: 'queued'|'processed'|'duplicate'|'unauthorized'|'invalid'|'error', http: int, message: string, webhook_id: int|null, event_id: string|null, type: string|null}
+     *    Só chega a devolver se 'respond' for false (ou se a resposta não encerrar a requisição).
+     *
+     * @example WebhookHelper::handle(array('provider' => 'gateway', 'secret' => $segredo, 'signature_header' => 'X-Signature', 'job' => 'processar_pagamento'));
      */
     public static function handle(array $options)
     {
@@ -66,8 +72,11 @@ class WebhookHelper
         return $result;
     }
 
-    /*
-     * O mesmo fluxo de handle(), sem responder.
+    /**
+     * O mesmo fluxo de handle(), sem responder: só devolve o resultado.
+     *
+     * @param array{provider: string, secret?: string, signature_header?: string, prefix?: string, encoding?: 'hex'|'base64', algo?: string, token?: string, token_header?: string, verify?: callable(string, array<string, string>): bool, id_path?: string, type_path?: string, job?: string, job_options?: array<string, mixed>, handler?: callable(array<string, mixed>, array<string, mixed>|null): mixed, respond?: bool, body?: string, headers?: array<string, string|string[]>} $options Mesmas opções de handle().
+     * @return array{status: 'queued'|'processed'|'duplicate'|'unauthorized'|'invalid'|'error', http: int, message: string, webhook_id: int|null, event_id: string|null, type: string|null}
      */
     public static function process(array $options)
     {
@@ -150,10 +159,15 @@ class WebhookHelper
         }
     }
 
-    /*
-     * Confere a autenticidade (secret+signature_header, token+token_header
-     * ou verify). Sem nenhuma das três, recusa: webhook aberto é convite
-     * a pedidos falsos marcados como pagos.
+    /**
+     * Confere a autenticidade do webhook (secret + signature_header, token + token_header ou verify).
+     *
+     * Sem nenhuma das três, recusa: webhook aberto é convite a pedidos falsos marcados como pagos.
+     *
+     * @param string $body Corpo bruto da requisição.
+     * @param array<string, string|string[]> $headers Cabeçalhos (nomes sem diferenciar maiúsculas; aceita o formato HTTP_X_... do $_SERVER).
+     * @param array<string, mixed> $options Opções de autenticação de handle() (secret, signature_header, prefix, encoding, algo, token, token_header, verify).
+     * @return bool true se autêntico.
      */
     public static function verify($body, array $headers, array $options)
     {
@@ -191,8 +205,11 @@ class WebhookHelper
         return false;
     }
 
-    /*
+    /**
      * Payload (array) de um webhook gravado: use dentro do job.
+     *
+     * @param int|string $webhookId Id gravado (webhook_id do resultado).
+     * @return array<string, mixed>|null null se o webhook não existir ou o corpo não for JSON/formulário.
      */
     public static function payload($webhookId)
     {
@@ -211,6 +228,12 @@ class WebhookHelper
         return is_array($payload) ? $payload : null;
     }
 
+    /**
+     * Linha gravada de um webhook.
+     *
+     * @param int|string $webhookId Id gravado.
+     * @return array{id: string, provider: string, event_id: string, event_type: string, payload: string, status: string, error: string|null, attempts: string, received_at: string, processed_at: string|null}|null null se não existir.
+     */
     public static function find($webhookId)
     {
         $db = self::db();
@@ -222,18 +245,34 @@ class WebhookHelper
         return is_array($row) ? $row : null;
     }
 
+    /**
+     * Marca o evento como processado (status 'processado', grava processed_at).
+     *
+     * @param int|string $webhookId Id gravado.
+     * @return bool false se o banco falhar.
+     */
     public static function markProcessed($webhookId)
     {
         return self::setStatus($webhookId, self::STATUS_PROCESSED, null, true);
     }
 
+    /**
+     * Marca o evento como falho e guarda a mensagem (até 1000 caracteres).
+     *
+     * @param int|string $webhookId Id gravado.
+     * @param string $message Motivo da falha.
+     * @return bool false se o banco falhar.
+     */
     public static function markFailed($webhookId, $message)
     {
         return self::setStatus($webhookId, self::STATUS_FAILED, substr((string) $message, 0, 1000));
     }
 
-    /*
+    /**
      * Apaga eventos processados mais antigos que $days dias (rode num cron).
+     *
+     * @param int $days Idade mínima em dias (mínimo 1).
+     * @return bool Sempre true.
      */
     public static function prune($days = 30)
     {
@@ -250,6 +289,13 @@ class WebhookHelper
         return true;
     }
 
+    /**
+     * Define a tabela dos webhooks (padrão '#__helpers_webhooks').
+     *
+     * @param string $table Nome da tabela (letras, números, "_" e "#").
+     * @return void
+     * @throws InvalidArgumentException Se o nome for inválido.
+     */
     public static function setTable($table)
     {
         if (!preg_match('/^[#a-zA-Z0-9_]+$/', (string) $table)) {
@@ -260,12 +306,24 @@ class WebhookHelper
         self::$tableReady = false;
     }
 
+    /**
+     * Usa outro banco para os webhooks.
+     *
+     * @param object|string|null $connection Driver já criado, nome de conexão do DbConnectionHelper ou null (banco do Joomla).
+     * @return void
+     */
     public static function setConnection($connection)
     {
         self::$connection = $connection;
         self::$tableReady = false;
     }
 
+    /**
+     * SQL de criação da tabela dos webhooks (CREATE TABLE IF NOT EXISTS).
+     *
+     * @param bool $postgres true gera o SQL para PostgreSQL; false, para MySQL/MariaDB.
+     * @return string
+     */
     public static function createTableSql($postgres = false)
     {
         if ($postgres) {

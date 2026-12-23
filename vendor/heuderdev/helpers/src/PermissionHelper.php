@@ -2,6 +2,12 @@
 
 defined('_JEXEC') or die;
 
+/**
+ * Permissões do Joomla (ACL): ações em assets, grupos, níveis de visualização, entidades, usuários permitidos,
+ * token CSRF e os métodos require*() que negam a requisição (403/401) e registram log e auditoria.
+ *
+ * @see docs/permission-helper.html
+ */
 class PermissionHelper
 {
     private static $defaultComponent = null;
@@ -250,6 +256,13 @@ class PermissionHelper
         return false;
     }
 
+    /**
+     * Define o componente usado quando um método não recebe um.
+     *
+     * @param string $component Nome do componente. Ex.: 'com_pedidos'.
+     * @return void
+     * @throws InvalidArgumentException Se não começar com 'com_'.
+     */
     public static function setDefaultComponent($component)
     {
         $component = trim((string) $component);
@@ -261,6 +274,11 @@ class PermissionHelper
         self::$defaultComponent = $component;
     }
 
+    /**
+     * Componente padrão: o definido por setDefaultComponent(), o 'option' da requisição ou 'com_content'.
+     *
+     * @return string
+     */
     public static function getDefaultComponent()
     {
         if (self::$defaultComponent !== null) {
@@ -280,31 +298,69 @@ class PermissionHelper
         return 'com_content';
     }
 
+    /**
+     * Define a categoria dos logs de negação (padrão 'permission_helper').
+     *
+     * @param string $category Categoria do log.
+     * @return void
+     */
     public static function setLogCategory($category)
     {
         self::$logCategory = trim((string) $category);
     }
 
+    /**
+     * Define a pasta dos logs de negação (usada pelo LogHelper).
+     *
+     * @param string $directory Caminho da pasta.
+     * @return void
+     */
     public static function setLogDirectory($directory)
     {
         self::$logDirectory = trim((string) $directory);
     }
 
+    /**
+     * Liga/desliga o uso do ApiResponseHelper para responder negações (padrão true).
+     *
+     * @param bool $useApiResponse true usa o ApiResponseHelper se existir.
+     * @return void
+     */
     public static function setUseApiResponse($useApiResponse)
     {
         self::$useApiResponse = (bool) $useApiResponse;
     }
 
+    /**
+     * Liga/desliga o registro das negações no AuditHelper (padrão true).
+     *
+     * @param bool $auditDenied true registra a auditoria.
+     * @return void
+     */
     public static function setAuditDenied($auditDenied)
     {
         self::$auditDenied = (bool) $auditDenied;
     }
 
+    /**
+     * Liga/desliga o registro das negações no log (padrão true).
+     *
+     * @param bool $logDenied true registra no log.
+     * @return void
+     */
     public static function setLogDenied($logDenied)
     {
         self::$logDenied = (bool) $logDenied;
     }
 
+    /**
+     * Registra a regra de acesso de um tipo de entidade, usada por canAccessEntity() quando a ACL não libera.
+     *
+     * @param string $entityType Tipo da entidade. Ex.: 'pedido'.
+     * @param callable(string $entityId, JUser $user, array<string, mixed> $contexto): bool $callback Devolve true se o usuário pode acessar.
+     * @return void
+     * @throws InvalidArgumentException Se o tipo for inválido ou $callback não for callable.
+     */
     public static function registerEntityResolver($entityType, $callback)
     {
         $type = self::normalizeEntityType($entityType);
@@ -316,6 +372,12 @@ class PermissionHelper
         self::$entityResolvers[$type] = $callback;
     }
 
+    /**
+     * Usuário informado, ou o usuário logado (JFactory::getUser()).
+     *
+     * @param JUser|null $user Usuário; qualquer outro valor usa o logado.
+     * @return JUser
+     */
     public static function user($user = null)
     {
         if ($user instanceof JUser) {
@@ -325,21 +387,45 @@ class PermissionHelper
         return JFactory::getUser();
     }
 
+    /**
+     * ID do usuário (0 para visitante).
+     *
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return int
+     */
     public static function userId($user = null)
     {
         return (int) self::user($user)->id;
     }
 
+    /**
+     * Diz se o usuário está logado (id maior que 0).
+     *
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     */
     public static function isLoggedIn($user = null)
     {
         return self::userId($user) > 0;
     }
 
+    /**
+     * Diz se o usuário é visitante (não logado).
+     *
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     */
     public static function isGuest($user = null)
     {
         return !self::isLoggedIn($user);
     }
 
+    /**
+     * IDs dos grupos autorizados do usuário; lista vazia para visitante.
+     *
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return int[]
+     */
     public static function groups($user = null)
     {
         try {
@@ -367,6 +453,12 @@ class PermissionHelper
         }
     }
 
+    /**
+     * IDs dos níveis de visualização (acesso) do usuário; lista vazia para visitante.
+     *
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return int[]
+     */
     public static function viewLevels($user = null)
     {
         try {
@@ -394,6 +486,13 @@ class PermissionHelper
         }
     }
 
+    /**
+     * Diz se o usuário pertence ao grupo.
+     *
+     * @param int $groupId ID do grupo (maior que 0).
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     */
     public static function hasGroup($groupId, $user = null)
     {
         $groupId = (int) $groupId;
@@ -401,6 +500,13 @@ class PermissionHelper
         return $groupId > 0 && in_array($groupId, self::groups($user), true);
     }
 
+    /**
+     * Diz se o usuário pertence a pelo menos um dos grupos.
+     *
+     * @param int[] $groupIds IDs dos grupos.
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     */
     public static function hasAnyGroup(array $groupIds, $user = null)
     {
         $userGroups = self::groups($user);
@@ -414,6 +520,13 @@ class PermissionHelper
         return false;
     }
 
+    /**
+     * Diz se o usuário pertence a todos os grupos.
+     *
+     * @param int[] $groupIds IDs dos grupos.
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     */
     public static function hasAllGroups(array $groupIds, $user = null)
     {
         $userGroups = self::groups($user);
@@ -427,6 +540,13 @@ class PermissionHelper
         return true;
     }
 
+    /**
+     * Diz se o usuário enxerga o nível de acesso (coluna 'access' do Joomla).
+     *
+     * @param int $accessLevel ID do nível de visualização.
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     */
     public static function canView($accessLevel, $user = null)
     {
         $accessLevel = (int) $accessLevel;
@@ -434,6 +554,17 @@ class PermissionHelper
         return $accessLevel > 0 && in_array($accessLevel, self::viewLevels($user), true);
     }
 
+    /**
+     * Monta o nome do asset da ACL: 'com_x', 'com_x.tipo' ou 'com_x.tipo.id'.
+     *
+     * @param string|null $component Componente; null usa o padrão.
+     * @param string|null $entityType Tipo da entidade; vazio devolve só o componente.
+     * @param int|string|null $entityId ID da entidade; vazio devolve 'com_x.tipo'.
+     * @return string
+     * @throws InvalidArgumentException Se componente, tipo ou id forem inválidos.
+     *
+     * @example PermissionHelper::asset('com_loja', 'pedido', 7); // 'com_loja.pedido.7'
+     */
     public static function asset($component = null, $entityType = null, $entityId = null)
     {
         $component = self::normalizeComponent($component);
@@ -451,6 +582,16 @@ class PermissionHelper
         return $component . '.' . $entityType . '.' . self::normalizeEntityId($entityId);
     }
 
+    /**
+     * Diz se o usuário tem a ação no asset (ACL do Joomla). Visitante e erros devolvem false.
+     *
+     * @param string $action Ação. Ex.: 'core.edit', 'core.delete'.
+     * @param string|null $asset Asset (ver asset()); null usa o componente padrão.
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     *
+     * @example PermissionHelper::can('core.edit', 'com_loja.pedido.7');
+     */
     public static function can($action, $asset = null, $user = null)
     {
         try {
@@ -481,11 +622,31 @@ class PermissionHelper
         }
     }
 
+    /**
+     * Diz se o usuário tem a ação no componente.
+     *
+     * @param string $action Ação. Ex.: 'core.manage'.
+     * @param string|null $component Componente; null usa o padrão.
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     * @throws InvalidArgumentException Se o componente for inválido.
+     */
     public static function canComponent($action, $component = null, $user = null)
     {
         return self::can($action, self::normalizeComponent($component), $user);
     }
 
+    /**
+     * Diz se o usuário tem a ação sobre uma entidade (asset 'com_x.tipo.id').
+     *
+     * @param string $action Ação. Ex.: 'core.edit'.
+     * @param string $entityType Tipo da entidade.
+     * @param int|string $entityId ID da entidade.
+     * @param string|null $component Componente; null usa o padrão.
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     * @throws InvalidArgumentException Se tipo, id ou componente forem inválidos.
+     */
     public static function canEntity($action, $entityType, $entityId, $component = null, $user = null)
     {
         $asset = self::asset($component, $entityType, $entityId);
@@ -493,6 +654,14 @@ class PermissionHelper
         return self::can($action, $asset, $user);
     }
 
+    /**
+     * Diz se o usuário tem pelo menos uma das ações.
+     *
+     * @param string[] $actions Ações.
+     * @param string|null $asset Asset; null usa o componente padrão.
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     */
     public static function canAny(array $actions, $asset = null, $user = null)
     {
         foreach ($actions as $action) {
@@ -504,6 +673,14 @@ class PermissionHelper
         return false;
     }
 
+    /**
+     * Diz se o usuário tem todas as ações.
+     *
+     * @param string[] $actions Ações.
+     * @param string|null $asset Asset; null usa o componente padrão.
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     */
     public static function canAll(array $actions, $asset = null, $user = null)
     {
         foreach ($actions as $action) {
@@ -515,6 +692,14 @@ class PermissionHelper
         return true;
     }
 
+    /**
+     * Diz se o usuário é administrador (core.admin no componente ou no root).
+     *
+     * @param string|null $component Componente; null usa o padrão.
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     * @throws InvalidArgumentException Se o componente for inválido.
+     */
     public static function isAdmin($component = null, $user = null)
     {
         $component = self::normalizeComponent($component);
@@ -522,6 +707,14 @@ class PermissionHelper
         return self::can('core.admin', $component, $user) || self::can('core.admin', 'root.1', $user);
     }
 
+    /**
+     * Diz se o usuário gerencia o componente (core.manage) ou é administrador.
+     *
+     * @param string|null $component Componente; null usa o padrão.
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     * @throws InvalidArgumentException Se o componente for inválido.
+     */
     public static function isManager($component = null, $user = null)
     {
         $component = self::normalizeComponent($component);
@@ -529,11 +722,25 @@ class PermissionHelper
         return self::can('core.manage', $component, $user) || self::isAdmin($component, $user);
     }
 
+    /**
+     * Diz se o usuário está na lista de IDs permitidos (atalho de isUserIn()).
+     *
+     * @param int[] $userIds IDs permitidos.
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @return bool
+     */
     public static function isAllowedUser(array $userIds, $user = null)
     {
         return self::isUserIn($userIds, $user);
     }
 
+    /**
+     * Diz se o ID está na lista de IDs permitidos.
+     *
+     * @param int $userId ID a conferir (maior que 0).
+     * @param int[] $userIds IDs permitidos.
+     * @return bool
+     */
     public static function allowsUser($userId, array $userIds)
     {
         $userId = (int) $userId;
@@ -541,6 +748,15 @@ class PermissionHelper
         return $userId > 0 && in_array($userId, array_map('intval', $userIds), true);
     }
 
+    /**
+     * Diz se o usuário está entre os IDs permitidos. Visitante sempre false.
+     *
+     * @param int|int[] $allowedUserIds ID ou lista de IDs; também aceita IDs como argumentos soltos, com o JUser por último.
+     * @param JUser|null $user Usuário; null usa o logado.
+     * @return bool
+     *
+     * @example PermissionHelper::isUserIn([1, 5, 9]);
+     */
     public static function isUserIn($allowedUserIds, $user = null)
     {
         if (func_num_args() > 2 || (!is_array($allowedUserIds) && !($user instanceof JUser) && $user !== null && is_numeric($user))) {
@@ -579,6 +795,14 @@ class PermissionHelper
         return in_array($userId, $sanitizedIds, true);
     }
 
+    /**
+     * Executa uma regra personalizada: devolve o bool do callback, ou false se não for callable ou lançar erro.
+     *
+     * @param callable(JUser $user, array<string, mixed> $context): mixed $callback Regra.
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @param array<string, mixed> $context Dados repassados ao callback.
+     * @return bool
+     */
     public static function evaluate($callback, $user = null, array $context = array())
     {
         try {
@@ -598,6 +822,19 @@ class PermissionHelper
         }
     }
 
+    /**
+     * Diz se o usuário acessa a entidade: administrador, ACL do asset ou resolvedor registrado por registerEntityResolver().
+     *
+     * Visitante e dados inválidos devolvem false (não lança).
+     *
+     * @param string $entityType Tipo da entidade.
+     * @param int|string $entityId ID da entidade.
+     * @param string $action Ação da ACL (padrão 'core.view').
+     * @param string|null $component Componente; null usa o padrão.
+     * @param JUser|null $user Usuário; null usa o usuário logado.
+     * @param array<string, mixed> $context Dados repassados ao resolvedor.
+     * @return bool
+     */
     public static function canAccessEntity($entityType, $entityId, $action = 'core.view', $component = null, $user = null, array $context = array())
     {
         try {
@@ -645,11 +882,11 @@ class PermissionHelper
         }
     }
 
-    /*
-     * Confere o token CSRF do Joomla em qualquer formato que o navegador
-     * mande: campo do JHtml::_('form.token') (Joomla 3, 4 e 5), cabeçalho
-     * X-CSRF-Token (Vigia.js, fetch, axios) e corpo JSON {"<token>": 1}.
-     * O JSession::checkToken() do Joomla 3 só conhece o campo.
+    /**
+     * Confere o token CSRF do Joomla em qualquer formato: campo do formulário, cabeçalho X-CSRF-Token (Vigia.js, fetch, axios) ou corpo JSON {"<token>": 1}.
+     *
+     * @param string $method Onde procurar o campo: 'post' (padrão), 'get' ou 'request'.
+     * @return bool
      */
     public static function hasValidToken($method = 'post')
     {
@@ -689,9 +926,15 @@ class PermissionHelper
         return false;
     }
 
-    /*
-     * Exige o token: se faltar ou estiver errado, registra, responde 403
-     * e devolve false. Uso: if (!PermissionHelper::requireToken()) { return; }
+    /**
+     * Exige o token CSRF: se faltar ou estiver errado, registra, responde 403 e devolve false.
+     *
+     * @param string $message Mensagem mostrada ao negar.
+     * @param string $method Onde procurar o campo: 'post' (padrão), 'get' ou 'request'.
+     * @param string|null $redirect URL para redirecionar quando negar (em requisição JSON responde 401/403 e encerra).
+     * @return bool true se o token for válido.
+     *
+     * @example if (!PermissionHelper::requireToken()) { return; }
      */
     public static function requireToken($message = 'Sua sessão expirou. Recarregue a página e tente novamente.', $method = 'post', $redirect = null)
     {
@@ -705,6 +948,14 @@ class PermissionHelper
         return false;
     }
 
+    /**
+     * Exige usuário logado. Se negar: registra no log/auditoria e responde (JSON 401/403 e encerra, ou mensagem + redirect); devolve false.
+     *
+     * @param string $message Mensagem mostrada ao negar.
+     * @param string|null $redirect URL para redirecionar quando negar (em requisição JSON responde 401/403 e encerra).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria de negação.
+     * @return JUser|false O usuário logado, ou false se negou.
+     */
     public static function requireLogin($message = 'Usuário não autenticado.', $redirect = null, array $context = array())
     {
         $user = self::user();
@@ -719,6 +970,18 @@ class PermissionHelper
         return false;
     }
 
+    /**
+     * Exige a ação no asset. Visitante recebe 401; sem permissão recebe 403. Se negar: registra no log/auditoria e responde (JSON 401/403 e encerra, ou mensagem + redirect); devolve false.
+     *
+     * @param string $action Ação. Ex.: 'core.edit'.
+     * @param string|null $asset Asset; null usa o componente padrão.
+     * @param string $message Mensagem mostrada ao negar.
+     * @param string|null $redirect URL para redirecionar quando negar (em requisição JSON responde 401/403 e encerra).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria de negação.
+     * @return bool|JUser true se permitido; false se negou (ou o resultado de requireLogin() para visitante).
+     *
+     * @example if (!PermissionHelper::require('core.edit', 'com_loja')) { return; }
+     */
     public static function require($action, $asset = null, $message = 'Você não possui permissão para esta operação.', $redirect = null, array $context = array())
     {
         $user = self::user();
@@ -737,11 +1000,35 @@ class PermissionHelper
         return false;
     }
 
+    /**
+     * Exige a ação no componente (como require()).
+     *
+     * @param string $action Ação. Ex.: 'core.manage'.
+     * @param string|null $component Componente; null usa o padrão.
+     * @param string $message Mensagem mostrada ao negar.
+     * @param string|null $redirect URL para redirecionar quando negar (em requisição JSON responde 401/403 e encerra).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria de negação.
+     * @return bool|JUser Ver require().
+     * @throws InvalidArgumentException Se o componente for inválido.
+     */
     public static function requireComponent($action, $component = null, $message = 'Você não possui permissão para esta operação.', $redirect = null, array $context = array())
     {
         return self::require($action, self::normalizeComponent($component), $message, $redirect, $context);
     }
 
+    /**
+     * Exige a ação sobre uma entidade pela ACL (como require()).
+     *
+     * @param string $action Ação. Ex.: 'core.edit'.
+     * @param string $entityType Tipo da entidade.
+     * @param int|string $entityId ID da entidade.
+     * @param string|null $component Componente; null usa o padrão.
+     * @param string $message Mensagem mostrada ao negar.
+     * @param string|null $redirect URL para redirecionar quando negar (em requisição JSON responde 401/403 e encerra).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria de negação.
+     * @return bool|JUser Ver require().
+     * @throws InvalidArgumentException Se tipo, id ou componente forem inválidos.
+     */
     public static function requireEntity($action, $entityType, $entityId, $component = null, $message = 'Você não possui permissão para acessar este registro.', $redirect = null, array $context = array())
     {
         $asset = self::asset($component, $entityType, $entityId);
@@ -757,6 +1044,18 @@ class PermissionHelper
         return self::require($action, $asset, $message, $redirect, $context);
     }
 
+    /**
+     * Exige acesso à entidade (ACL ou resolvedor, como canAccessEntity()).
+     *
+     * @param string $entityType Tipo da entidade.
+     * @param int|string $entityId ID da entidade.
+     * @param string $action Ação da ACL (padrão 'core.view').
+     * @param string|null $component Componente; null usa o padrão.
+     * @param string $message Mensagem mostrada ao negar.
+     * @param string|null $redirect URL para redirecionar quando negar (em requisição JSON responde 401/403 e encerra).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria de negação.
+     * @return bool|JUser Ver require().
+     */
     public static function requireAccessEntity($entityType, $entityId, $action = 'core.view', $component = null, $message = 'Você não possui permissão para acessar este registro.', $redirect = null, array $context = array())
     {
         $user = self::user();
@@ -783,6 +1082,16 @@ class PermissionHelper
         return false;
     }
 
+    /**
+     * Exige pelo menos uma das ações (como require()).
+     *
+     * @param string[] $actions Ações.
+     * @param string|null $asset Asset; null usa o componente padrão.
+     * @param string $message Mensagem mostrada ao negar.
+     * @param string|null $redirect URL para redirecionar quando negar (em requisição JSON responde 401/403 e encerra).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria de negação.
+     * @return bool|JUser Ver require().
+     */
     public static function requireAny(array $actions, $asset = null, $message = 'Você não possui permissão para esta operação.', $redirect = null, array $context = array())
     {
         $user = self::user();
@@ -801,6 +1110,16 @@ class PermissionHelper
         return false;
     }
 
+    /**
+     * Exige todas as ações (como require()).
+     *
+     * @param string[] $actions Ações.
+     * @param string|null $asset Asset; null usa o componente padrão.
+     * @param string $message Mensagem mostrada ao negar.
+     * @param string|null $redirect URL para redirecionar quando negar (em requisição JSON responde 401/403 e encerra).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria de negação.
+     * @return bool|JUser Ver require().
+     */
     public static function requireAll(array $actions, $asset = null, $message = 'Você não possui todas as permissões necessárias para esta operação.', $redirect = null, array $context = array())
     {
         $user = self::user();
@@ -819,6 +1138,15 @@ class PermissionHelper
         return false;
     }
 
+    /**
+     * Exige que o usuário pertença ao grupo (como require()).
+     *
+     * @param int $groupId ID do grupo.
+     * @param string $message Mensagem mostrada ao negar.
+     * @param string|null $redirect URL para redirecionar quando negar (em requisição JSON responde 401/403 e encerra).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria de negação.
+     * @return bool|JUser Ver require().
+     */
     public static function requireGroup($groupId, $message = 'Você não possui permissão para esta operação.', $redirect = null, array $context = array())
     {
         $user = self::user();
@@ -837,6 +1165,15 @@ class PermissionHelper
         return false;
     }
 
+    /**
+     * Exige que o usuário pertença a pelo menos um dos grupos (como require()).
+     *
+     * @param int[] $groupIds IDs dos grupos.
+     * @param string $message Mensagem mostrada ao negar.
+     * @param string|null $redirect URL para redirecionar quando negar (em requisição JSON responde 401/403 e encerra).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria de negação.
+     * @return bool|JUser Ver require().
+     */
     public static function requireAnyGroup(array $groupIds, $message = 'Você não possui permissão para esta operação.', $redirect = null, array $context = array())
     {
         $user = self::user();
@@ -855,11 +1192,29 @@ class PermissionHelper
         return false;
     }
 
+    /**
+     * Exige que o usuário esteja na lista de IDs (atalho de requireUserIn()).
+     *
+     * @param int[] $userIds IDs permitidos.
+     * @param string $message Mensagem mostrada ao negar.
+     * @param string|null $redirect URL para redirecionar quando negar (em requisição JSON responde 401/403 e encerra).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria de negação.
+     * @return bool|JUser Ver require().
+     */
     public static function requireAllowedUser(array $userIds, $message = 'Você não possui permissão para esta operação.', $redirect = null, array $context = array())
     {
         return self::requireUserIn($userIds, $message, $redirect, $context);
     }
 
+    /**
+     * Exige que o usuário esteja entre os IDs permitidos (como require()).
+     *
+     * @param int|int[] $allowedUserIds ID ou lista de IDs permitidos.
+     * @param string $message Mensagem mostrada ao negar.
+     * @param string|null $redirect URL para redirecionar quando negar (em requisição JSON responde 401/403 e encerra).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria de negação.
+     * @return bool|JUser Ver require().
+     */
     public static function requireUserIn($allowedUserIds, $message = 'Você não possui permissão para acessar esta área.', $redirect = null, array $context = array())
     {
         $user = self::user();
@@ -882,6 +1237,15 @@ class PermissionHelper
         return false;
     }
 
+    /**
+     * Exige que a regra personalizada devolva true (como require()).
+     *
+     * @param callable(JUser $user, array<string, mixed> $context): mixed $callback Regra (ver evaluate()).
+     * @param string $message Mensagem mostrada ao negar.
+     * @param string|null $redirect URL para redirecionar quando negar (em requisição JSON responde 401/403 e encerra).
+     * @param array<string, mixed> $context Dados extras para o log/auditoria de negação.
+     * @return bool|JUser Ver require().
+     */
     public static function requireCallback($callback, $message = 'Você não possui permissão para esta operação.', $redirect = null, array $context = array())
     {
         $user = self::user();

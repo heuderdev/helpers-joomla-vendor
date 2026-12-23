@@ -15,18 +15,41 @@ defined('_JEXEC') or die;
  * trava "presa" depois de um erro fatal.
  */
 
+/**
+ * Lançada por LockHelper::run() com a opção 'throw' quando a trava não é obtida.
+ *
+ * @see docs/lock-helper.html
+ */
 class LockHelperException extends RuntimeException
 {
 }
 
+/**
+ * Trava de tarefa: impede que a mesma tarefa rode duas vezes ao mesmo
+ * tempo (cron que se sobrepõe, clique duplo em "gerar boletos",
+ * importação concorrente, dois workers no mesmo pedido).
+ *
+ *   $r = LockHelper::run('gerar-boletos', function () { ... });
+ *   if (!$r['acquired']) { // outra execução está em andamento }
+ *
+ * Drivers: 'mysql' (GET_LOCK), 'pgsql' (pg_try_advisory_lock) e 'file'
+ * (flock). Os três são liberados sozinhos se o processo morrer: não há
+ * trava "presa" depois de um erro fatal.
+ *
+ * @see docs/lock-helper.html
+ */
 class LockHelper
 {
+    /** @var string Escolhe pelo banco do Joomla; sem banco, usa arquivo. */
     const DRIVER_AUTO = 'auto';
 
+    /** @var string Trava via GET_LOCK (MySQL/MariaDB). */
     const DRIVER_MYSQL = 'mysql';
 
+    /** @var string Trava via pg_try_advisory_lock (PostgreSQL). */
     const DRIVER_PGSQL = 'pgsql';
 
+    /** @var string Trava via flock em arquivos. */
     const DRIVER_FILE = 'file';
 
     private static $driver = self::DRIVER_AUTO;
@@ -40,9 +63,14 @@ class LockHelper
 
     private static $shutdownRegistered = false;
 
-    /*
-     * 'auto' (padrão): banco do Joomla (MySQL/MariaDB ou PostgreSQL);
-     * 'file': arquivos em tmp/ (um servidor só).
+    /**
+     * Escolhe o driver das travas: 'auto' (padrão): banco do Joomla
+     * (MySQL/MariaDB ou PostgreSQL); 'mysql', 'pgsql'; 'file': arquivos em
+     * tmp/ (um servidor só).
+     *
+     * @param string $driver 'auto', 'mysql', 'pgsql' ou 'file' (use as constantes DRIVER_*).
+     * @return void
+     * @throws InvalidArgumentException Se o driver for inválido.
      */
     public static function setDriver($driver)
     {
@@ -55,27 +83,39 @@ class LockHelper
         self::$driver = $driver;
     }
 
-    /*
+    /**
      * Conexão usada pelas travas de banco: null (padrão do Joomla), nome
      * registrado no DbConnectionHelper ou um driver pronto.
+     *
+     * @param object|string|null $connection Driver de banco pronto, nome de conexão do DbConnectionHelper, ou null.
+     * @return void
      */
     public static function setConnection($connection)
     {
         self::$connection = $connection;
     }
 
-    /*
+    /**
      * Pasta das travas em arquivo (padrão: tmp_path do Joomla + /locks).
+     *
+     * @param string $directory Caminho da pasta.
+     * @return void
      */
     public static function setDirectory($directory)
     {
         self::$directory = rtrim((string) $directory, '/\\');
     }
 
-    /*
+    /**
      * Tenta pegar a trava, esperando até $wait segundos (0 = não espera).
      * Devolve true/false. Dentro do mesmo processo é reentrante: pegar de
      * novo só incrementa a contagem.
+     *
+     * @param string $name Nome da trava.
+     * @param int|float $wait Segundos de espera (0 = tenta uma vez).
+     * @return bool true se pegou a trava.
+     * @throws InvalidArgumentException Se $name estiver vazio.
+     * @throws RuntimeException No driver 'file', se a pasta ou o arquivo da trava não puderem ser criados.
      */
     public static function acquire($name, $wait = 0)
     {
@@ -114,9 +154,13 @@ class LockHelper
         return true;
     }
 
-    /*
+    /**
      * Solta a trava (quando a contagem chega a zero). Devolve false se
      * este processo não a tinha.
+     *
+     * @param string $name Nome da trava.
+     * @return bool false se não a segurava ou se a liberação falhar.
+     * @throws InvalidArgumentException Se $name estiver vazio.
      */
     public static function release($name)
     {
@@ -162,11 +206,21 @@ class LockHelper
         return true;
     }
 
-    /*
+    /**
      * Executa $callback com a trava e a solta no fim (mesmo com exceção,
      * que é relançada). Devolve array('acquired' => bool, 'result' => o
      * retorno do callback ou null). Opção 'throw' => true lança
      * LockHelperException quando não consegue a trava.
+     *
+     * @param string $name Nome da trava.
+     * @param callable $callback Código a executar com a trava.
+     * @param int|float $wait Segundos de espera pela trava (0 = não espera).
+     * @param array{throw?: bool, message?: string} $options Opções: 'throw' (lança LockHelperException), 'message' (texto da exceção).
+     * @return array{acquired: bool, result: mixed} 'result' é o retorno de $callback (null se não pegou a trava).
+     * @throws InvalidArgumentException Se $callback não for chamável ou $name estiver vazio.
+     * @throws LockHelperException Com 'throw' => true, se não conseguir a trava.
+     *
+     * @example $r = LockHelper::run('gerar-boletos', function () { return Boletos::gerar(); });
      */
     public static function run($name, $callback, $wait = 0, array $options = array())
     {
@@ -191,9 +245,13 @@ class LockHelper
         return array('acquired' => true, 'result' => $result);
     }
 
-    /*
+    /**
      * true se a trava está com alguém (este ou outro processo). Só para
      * informar a tela: para decidir, use acquire()/run(), que são atômicos.
+     *
+     * @param string $name Nome da trava.
+     * @return bool
+     * @throws InvalidArgumentException Se $name estiver vazio.
      */
     public static function isLocked($name)
     {
@@ -245,14 +303,21 @@ class LockHelper
         }
     }
 
-    /*
+    /**
      * Nomes das travas que este processo segura.
+     *
+     * @return string[]
      */
     public static function held()
     {
         return array_keys(self::$held);
     }
 
+    /**
+     * Solta todas as travas deste processo (registrada também no shutdown).
+     *
+     * @return void
+     */
     public static function releaseAll()
     {
         foreach (array_keys(self::$held) as $name) {

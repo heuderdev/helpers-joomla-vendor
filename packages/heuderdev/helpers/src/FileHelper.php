@@ -9,6 +9,15 @@ if (!class_exists('PlatformHelper', false)) {
     require_once __DIR__ . '/PlatformHelper.php';
 }
 
+/**
+ * Leitura, gravação, cópia, listagem, ZIP e download de arquivos com sandbox contra Directory Traversal.
+ *
+ * Todo caminho precisa ficar dentro do diretório base (padrão: raiz do site). Os métodos de operação devolvem
+ * o array padrão `array{success: bool, status: string, mensagem: string, data: array, errors: array}` e,
+ * com setThrowExceptions(true), lançam a exceção em vez de devolver success = false. Funciona no Joomla 3 a 6, Laravel e PHP puro.
+ *
+ * @see docs/file-helper.html
+ */
 class FileHelper
 {
     private static $defaultBaseDirectory = null;
@@ -561,6 +570,17 @@ class FileHelper
         return $modifiedAt < $timestamp;
     }
 
+    /**
+     * Define o diretório base (jail) das operações; null/vazio volta para a raiz do site.
+     *
+     * Caminho relativo é resolvido a partir da raiz do site; o diretório é criado se não existir.
+     * @param string|null $directory Diretório base, absoluto ou relativo à raiz do site.
+     * @return string Caminho absoluto resolvido.
+     * @throws RuntimeException Se o diretório ficar fora da raiz do site ou não puder ser criado.
+     * @throws InvalidArgumentException Se o caminho for inválido.
+     *
+     * @example FileHelper::setBaseDirectory(JPATH_SITE . '/images/uploads');
+     */
     public static function setBaseDirectory($directory)
     {
         self::$defaultBaseDirectory = self::resolveBaseDirectory(
@@ -570,6 +590,11 @@ class FileHelper
         return self::$defaultBaseDirectory;
     }
 
+    /**
+     * Diretório base atual (o definido por setBaseDirectory() ou a raiz do site).
+     *
+     * @return string Caminho absoluto.
+     */
     public static function getBaseDirectory()
     {
         return self::resolveBaseDirectory(
@@ -577,6 +602,13 @@ class FileHelper
         );
     }
 
+    /**
+     * Permissão octal usada ao criar pastas (padrão 0755).
+     *
+     * @param int $permission Ex.: 0755.
+     * @return void
+     * @throws InvalidArgumentException Se for menor ou igual a zero.
+     */
     public static function setDirectoryPermission($permission)
     {
         $permission = (int) $permission;
@@ -590,6 +622,13 @@ class FileHelper
         self::$directoryPermission = $permission;
     }
 
+    /**
+     * Permissão octal aplicada aos arquivos gravados, copiados ou movidos (padrão 0644).
+     *
+     * @param int $permission Ex.: 0644.
+     * @return void
+     * @throws InvalidArgumentException Se for menor ou igual a zero.
+     */
     public static function setFilePermission($permission)
     {
         $permission = (int) $permission;
@@ -603,6 +642,13 @@ class FileHelper
         self::$filePermission = $permission;
     }
 
+    /**
+     * Limite máximo de bytes que read() e readJson() aceitam (padrão 50 MB).
+     *
+     * @param int $bytes Tamanho em bytes.
+     * @return void
+     * @throws InvalidArgumentException Se for menor ou igual a zero.
+     */
     public static function setMaxReadSize($bytes)
     {
         $bytes = (int) $bytes;
@@ -616,11 +662,24 @@ class FileHelper
         self::$maxReadSize = $bytes;
     }
 
+    /**
+     * Define se os métodos lançam exceções (true) ou devolvem o array com success = false (padrão).
+     *
+     * @param bool $throwExceptions true para lançar.
+     * @return void
+     */
     public static function setThrowExceptions($throwExceptions)
     {
         self::$throwExceptions = (bool) $throwExceptions;
     }
 
+    /**
+     * Indica se o arquivo existe dentro do sandbox. Nunca lança: caminho inválido ou fora do jail dá false.
+     *
+     * @param string $path Caminho do arquivo.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @return bool
+     */
     public static function exists($path, $baseDirectory = null)
     {
         try {
@@ -636,6 +695,13 @@ class FileHelper
         }
     }
 
+    /**
+     * Indica se o diretório existe dentro do sandbox. Nunca lança: caminho inválido ou fora do jail dá false.
+     *
+     * @param string $directory Caminho do diretório.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @return bool
+     */
     public static function directoryExists($directory, $baseDirectory = null)
     {
         try {
@@ -651,6 +717,14 @@ class FileHelper
         }
     }
 
+    /**
+     * Garante que o diretório exista, criando-o de forma recursiva com a permissão de diretório configurada.
+     *
+     * @param string $directory Caminho do diretório.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @return array{success: bool, status: string, mensagem: string, data: array{path?: string, relative_path?: string}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function ensureDirectory($directory, $baseDirectory = null)
     {
         try {
@@ -680,6 +754,16 @@ class FileHelper
         }
     }
 
+    /**
+     * Metadados do arquivo (caminho, URL, extensão, tamanho e datas) em data.
+     *
+     * @param string $path Caminho do arquivo.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @return array{success: bool, status: string, mensagem: string, data: array{path?: string, relative_path?: string, site_relative_path?: string|null, url?: string, base_directory?: string, file_name?: string, extension?: string, size?: int, modified_at?: string, created_at?: string}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     *
+     * @example $r = FileHelper::info('images/foto.jpg'); $tamanho = $r['data']['size'];
+     */
     public static function info($path, $baseDirectory = null)
     {
         try {
@@ -700,6 +784,17 @@ class FileHelper
         }
     }
 
+    /**
+     * Lê o conteúdo inteiro do arquivo (em data.content) e seus metadados (em data.file).
+     *
+     * Falha se o arquivo for maior que o limite ($maxBytes ou setMaxReadSize()).
+     *
+     * @param string $path Caminho do arquivo.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @param int|null $maxBytes Limite desta leitura em bytes; null usa o limite global.
+     * @return array{success: bool, status: string, mensagem: string, data: array{content?: string, file?: array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, size: int, modified_at: string, created_at: string}}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function read($path, $baseDirectory = null, $maxBytes = null)
     {
         try {
@@ -761,6 +856,17 @@ class FileHelper
         }
     }
 
+    /**
+     * Lê um arquivo JSON e devolve o conteúdo decodificado (array associativo) em data.json.
+     *
+     * @param string $path Caminho do arquivo.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @param int|null $maxBytes Limite desta leitura em bytes; null usa o limite global.
+     * @return array{success: bool, status: string, mensagem: string, data: array{json?: mixed, file?: array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, size: int, modified_at: string, created_at: string}}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     *
+     * @example $r = FileHelper::readJson('config.json'); if ($r['success']) { $cfg = $r['data']['json']; }
+     */
     public static function readJson($path, $baseDirectory = null, $maxBytes = null)
     {
         try {
@@ -800,6 +906,21 @@ class FileHelper
         }
     }
 
+    /**
+     * Grava conteúdo no arquivo, criando as pastas que faltarem (com lock exclusivo).
+     *
+     * Valor não escalar é gravado como JSON. Opções: 'overwrite' (bool, padrão true; false falha se o arquivo existir),
+     * 'append' (bool, padrão false; true acrescenta ao final).
+     *
+     * @param string $path Caminho do arquivo de destino.
+     * @param mixed $content Texto, escalar, null ou estrutura (vira JSON).
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @param array{overwrite?: bool, append?: bool} $options Opções de gravação.
+     * @return array{success: bool, status: string, mensagem: string, data: array{bytes_written?: int, file?: array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, size: int, modified_at: string, created_at: string}}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     *
+     * @example FileHelper::write('storage/app.log', "linha\n", null, ['append' => true]);
+     */
     public static function write($path, $content, $baseDirectory = null, array $options = array())
     {
         try {
@@ -884,6 +1005,16 @@ class FileHelper
         }
     }
 
+    /**
+     * Grava os dados como JSON formatado (pretty print, UTF-8, barras sem escape).
+     *
+     * @param string $path Caminho do arquivo de destino.
+     * @param mixed $data Estrutura a converter em JSON.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @param array{overwrite?: bool, append?: bool} $options Mesmas opções de write().
+     * @return array{success: bool, status: string, mensagem: string, data: array{bytes_written?: int, file?: array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, size: int, modified_at: string, created_at: string}}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function writeJson($path, $data, $baseDirectory = null, array $options = array())
     {
         try {
@@ -915,6 +1046,15 @@ class FileHelper
         }
     }
 
+    /**
+     * Acrescenta conteúdo ao final do arquivo (atalho de write() com 'append' => true).
+     *
+     * @param string $path Caminho do arquivo.
+     * @param mixed $content Conteúdo a acrescentar.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @return array{success: bool, status: string, mensagem: string, data: array{bytes_written?: int, file?: array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, size: int, modified_at: string, created_at: string}}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function append($path, $content, $baseDirectory = null)
     {
         return self::write(
@@ -927,6 +1067,19 @@ class FileHelper
         );
     }
 
+    /**
+     * Copia um arquivo; origem e destino podem ter diretórios base diferentes.
+     *
+     * Falha se o destino existir, a menos que $options['overwrite'] seja true.
+     *
+     * @param string $sourcePath Caminho de origem.
+     * @param string $destinationPath Caminho de destino.
+     * @param string|null $sourceBaseDirectory Base da origem; null usa o padrão.
+     * @param string|null $destinationBaseDirectory Base do destino; null usa o padrão.
+     * @param array{overwrite?: bool} $options 'overwrite' (bool, padrão false).
+     * @return array{success: bool, status: string, mensagem: string, data: array{source?: array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, size: int, modified_at: string, created_at: string}, destination?: array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, size: int, modified_at: string, created_at: string}}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function copy($sourcePath, $destinationPath, $sourceBaseDirectory = null, $destinationBaseDirectory = null, array $options = array())
     {
         try {
@@ -997,6 +1150,19 @@ class FileHelper
         }
     }
 
+    /**
+     * Move (ou renomeia) um arquivo; origem e destino podem ter diretórios base diferentes.
+     *
+     * Falha se o destino existir, a menos que $options['overwrite'] seja true.
+     *
+     * @param string $sourcePath Caminho de origem.
+     * @param string $destinationPath Caminho de destino.
+     * @param string|null $sourceBaseDirectory Base da origem; null usa o padrão.
+     * @param string|null $destinationBaseDirectory Base do destino; null usa o padrão.
+     * @param array{overwrite?: bool} $options 'overwrite' (bool, padrão false).
+     * @return array{success: bool, status: string, mensagem: string, data: array{source_path?: string, destination?: array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, size: int, modified_at: string, created_at: string}}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function move($sourcePath, $destinationPath, $sourceBaseDirectory = null, $destinationBaseDirectory = null, array $options = array())
     {
         try {
@@ -1064,6 +1230,14 @@ class FileHelper
         }
     }
 
+    /**
+     * Exclui um arquivo; os metadados do arquivo excluído voltam em data.
+     *
+     * @param string $path Caminho do arquivo.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @return array{success: bool, status: string, mensagem: string, data: array{path?: string, relative_path?: string, site_relative_path?: string|null, url?: string, base_directory?: string, file_name?: string, extension?: string, size?: int, modified_at?: string, created_at?: string}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function delete($path, $baseDirectory = null)
     {
         try {
@@ -1098,6 +1272,17 @@ class FileHelper
         }
     }
 
+    /**
+     * Exclui um diretório e tudo que há dentro dele.
+     *
+     * O próprio diretório base só é excluído com $options['allow_base_directory'] = true.
+     *
+     * @param string $directory Caminho do diretório.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @param array{allow_base_directory?: bool} $options 'allow_base_directory' (bool, padrão false).
+     * @return array{success: bool, status: string, mensagem: string, data: array{path?: string}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function deleteDirectory($directory, $baseDirectory = null, array $options = array())
     {
         try {
@@ -1144,6 +1329,18 @@ class FileHelper
         }
     }
 
+    /**
+     * Lista os arquivos de um diretório com metadados de cada um (data.files).
+     *
+     * Opções: 'filter' (string, regex, padrão '.'), 'recursive' (bool|int, padrão false), 'exclude' (string[]),
+     * 'exclude_filter' (string[]); por padrão ignora .svn, CVS, .DS_Store, __MACOSX e ocultos.
+     *
+     * @param string $directory Diretório a listar ('' é o próprio base).
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @param array{filter?: string, recursive?: bool|int, exclude?: string[], exclude_filter?: string[]} $options Opções de listagem.
+     * @return array{success: bool, status: string, mensagem: string, data: array{directory?: string, total?: int, files?: array<int, array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, size: int, modified_at: string, created_at: string}>}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function listFiles($directory = '', $baseDirectory = null, array $options = array())
     {
         try {
@@ -1222,6 +1419,17 @@ class FileHelper
         }
     }
 
+    /**
+     * Lista os subdiretórios de um diretório (data.directories).
+     *
+     * Aceita as mesmas opções de listFiles().
+     *
+     * @param string $directory Diretório a listar ('' é o próprio base).
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @param array{filter?: string, recursive?: bool|int, exclude?: string[], exclude_filter?: string[]} $options Opções de listagem.
+     * @return array{success: bool, status: string, mensagem: string, data: array{directory?: string, total?: int, directories?: array<int, array{path: string, relative_path: string, name: string}>}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function listDirectories($directory = '', $baseDirectory = null, array $options = array())
     {
         try {
@@ -1301,6 +1509,20 @@ class FileHelper
         }
     }
 
+    /**
+     * Apaga os arquivos do diretório mais antigos que $days dias (pela data de modificação).
+     *
+     * Opções: 'recursive' (bool, padrão true), 'filter' (string, regex, padrão '.').
+     *
+     * @param string $directory Diretório a limpar.
+     * @param int $days Idade mínima em dias (maior que zero).
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @param array{recursive?: bool, filter?: string} $options Opções de limpeza.
+     * @return array{success: bool, status: string, mensagem: string, data: array{deleted_count?: int, failed_count?: int, deleted?: array<int, array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, size: int, modified_at: string, created_at: string}>, failed?: array<int, array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, size: int, modified_at: string, created_at: string}>}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     *
+     * @example FileHelper::cleanOlderThan('tmp', 7);
+     */
     public static function cleanOlderThan($directory, $days, $baseDirectory = null, array $options = array())
     {
         try {
@@ -1389,6 +1611,20 @@ class FileHelper
         }
     }
 
+    /**
+     * Cria um ZIP com os arquivos informados (exige a extensão ZipArchive).
+     *
+     * Opções: 'overwrite' (bool, padrão true), 'flat' (bool, guarda só o nome do arquivo, sem pastas),
+     * 'source_base_directory' (string, base dos arquivos de origem; padrão $baseDirectory).
+     * Arquivos inválidos são ignorados (data.ignored); falha se nenhum for adicionado.
+     *
+     * @param string $zipPath Caminho do ZIP a criar.
+     * @param string[] $files Caminhos dos arquivos a incluir.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @param array{overwrite?: bool, flat?: bool, source_base_directory?: string|null} $options Opções do ZIP.
+     * @return array{success: bool, status: string, mensagem: string, data: array{zip?: array{path: string, relative_path: string, site_relative_path: string|null, url: string, base_directory: string, file_name: string, extension: string, size: int, modified_at: string, created_at: string}, added_count?: int, ignored_count?: int, ignored?: string[]}, errors: array}
+     * @throws Throwable Só com setThrowExceptions(true).
+     */
     public static function createZip($zipPath, array $files, $baseDirectory = null, array $options = array())
     {
         try {
@@ -1526,6 +1762,22 @@ class FileHelper
         }
     }
 
+    /**
+     * Envia o arquivo ao navegador como download (ou inline), em blocos de 8 KB, e devolve true.
+     *
+     * Limpa os buffers de saída e envia os cabeçalhos HTTP; não encerra a execução (chame exit depois).
+     * Opções: 'mime' (string; padrão detectado pelo conteúdo), 'inline' (bool; padrão false = attachment).
+     * Diferente dos demais, devolve bool: false em erro (ou lança com setThrowExceptions(true)).
+     *
+     * @param string $path Caminho do arquivo.
+     * @param string|null $downloadName Nome sugerido ao navegador; null usa o nome do arquivo.
+     * @param string|null $baseDirectory Diretório base; null usa o padrão.
+     * @param array{mime?: string, inline?: bool} $options Opções do download.
+     * @return bool true se enviou; false em erro.
+     * @throws Throwable Só com setThrowExceptions(true).
+     *
+     * @example FileHelper::stream('storage/relatorio.pdf', 'relatorio-2026.pdf'); exit;
+     */
     public static function stream($path, $downloadName = null, $baseDirectory = null, array $options = array())
     {
         try {
@@ -1624,6 +1876,15 @@ class FileHelper
         }
     }
 
+    /**
+     * Formata bytes em texto legível (B, KB, MB, GB, TB).
+     *
+     * @param int|float|string $bytes Tamanho em bytes (negativo vira 0).
+     * @param int $precision Casas decimais.
+     * @return string Ex.: '1.5 MB'.
+     *
+     * @example FileHelper::formatBytes(1572864); // '1.5 MB'
+     */
     public static function formatBytes($bytes, $precision = 2)
     {
         $bytes = max(0, (int) $bytes);
@@ -1653,6 +1914,15 @@ class FileHelper
             $units[$power];
     }
 
+    /**
+     * Gera um nome de arquivo único: prefixo + data/hora + 32 caracteres aleatórios + extensão.
+     *
+     * O prefixo aceita só letras, números, _ e -; vazio vira 'arquivo'.
+     *
+     * @param string $prefix Prefixo do nome.
+     * @param string $extension Extensão, com ou sem ponto.
+     * @return string Ex.: 'arquivo_20260101120000_ab12....pdf'.
+     */
     public static function randomFileName($prefix = 'arquivo', $extension = '')
     {
         return self::randomName(

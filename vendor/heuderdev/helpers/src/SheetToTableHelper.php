@@ -17,21 +17,29 @@ if (!class_exists('OrmTables')) {
     require_once __DIR__ . '/OrmTables.php';
 }
 
-/*
- * Erro com mensagem segura para mostrar ao usuário ("Arquivo vazio",
- * "Formato não suportado"). Erros do banco ou do PHP vão só para o log.
+/**
+ * Erro com mensagem segura para mostrar ao usuário ("Arquivo vazio", "Formato não suportado").
+ * Erros do banco ou do PHP vão só para o log.
+ *
+ * @see docs/sheet-to-table-helper.html
  */
 class SheetToTableException extends RuntimeException
 {
 }
 
-/*
+/**
  * Uso interno: desfaz a transação levando o resumo com os erros.
+ *
+ * @see docs/sheet-to-table-helper.html
  */
 class SheetToTableRollback extends Exception
 {
+    /** @var array<string, mixed> Resumo da importação com os erros. */
     public $summary;
 
+    /**
+     * @param array<string, mixed> $summary Resumo da importação (mesmo formato do retorno de import()).
+     */
     public function __construct(array $summary)
     {
         parent::__construct('Importação desfeita: há linhas com erro.');
@@ -39,7 +47,7 @@ class SheetToTableRollback extends Exception
     }
 }
 
-/*
+/**
  * Importa CSV, XLSX, XLS ou ODS para uma tabela casando o CABEÇALHO do
  * arquivo com os CAMPOS da tabela, pelo nome, em qualquer ordem.
  *
@@ -103,19 +111,27 @@ class SheetToTableRollback extends Exception
  * Banco: DbConnectionHelper (Joomla 3 a 6 sem configurar nada; Laravel
  * e PHP puro com DbConnectionHelper::register() + 'connection' => 'nome').
  * Para gravar por outro meio (Eloquent, API) use process().
+ *
+ * @see docs/sheet-to-table-helper.html
  */
 class SheetToTableHelper
 {
+    /** @var string Modo "append": insere junto com o que já existe. */
     const MODE_APPEND = 'append';
 
+    /** @var string Modo "replace": apaga e insere o arquivo. */
     const MODE_REPLACE = 'replace';
 
+    /** @var string Modo "upsert": insere ou atualiza pela chave única. */
     const MODE_UPSERT = 'upsert';
 
+    /** @var string Modo "insert_new": insere só o que não existe. */
     const MODE_INSERT_NEW = 'insert_new';
 
+    /** @var string on_error "rollback": qualquer erro desfaz tudo. */
     const ON_ERROR_ROLLBACK = 'rollback';
 
+    /** @var string on_error "skip": grava as linhas boas e lista as ruins. */
     const ON_ERROR_SKIP = 'skip';
 
     private static $maxFileSize = 2147483648;
@@ -162,37 +178,76 @@ class SheetToTableHelper
      * Configuração global (cada chamada também aceita as opções)
      * ================================================================= */
 
+    /**
+     * Linhas por INSERT (padrão 1000), entre 1 e 20000. Cada chamada também aceita a opção 'batch_size'.
+     *
+     * @param int $size
+     * @return void
+     */
     public static function setBatchSize($size)
     {
         self::$batchSize = max(1, min(self::$maxBatchSize, (int) $size));
     }
 
+    /**
+     * Tamanho máximo de um INSERT em bytes (mínimo 65536; o MySQL recusa acima do max_allowed_packet).
+     *
+     * @param int $bytes
+     * @return void
+     */
     public static function setMaxSqlBytes($bytes)
     {
         self::$maxSqlBytes = max(65536, (int) $bytes);
     }
 
+    /**
+     * Tamanho máximo do arquivo em bytes (mínimo 1024; padrão 2 GB).
+     *
+     * @param int $bytes
+     * @return void
+     */
     public static function setMaxFileSize($bytes)
     {
         self::$maxFileSize = max(1024, (int) $bytes);
     }
 
+    /**
+     * Máximo de erros listados no retorno (mínimo 1; padrão 1000). Também aceita a opção 'max_errors'.
+     *
+     * @param int $max
+     * @return void
+     */
     public static function setMaxErrors($max)
     {
         self::$maxErrors = max(1, (int) $max);
     }
 
+    /**
+     * Categoria usada nos logs (padrão 'sheet_to_table').
+     *
+     * @param string $category
+     * @return void
+     */
     public static function setLogCategory($category)
     {
         self::$logCategory = (string) $category;
     }
 
-    // XLS e ODS (e gerar modelo .xlsx) dependem da phpoffice/phpspreadsheet.
+    /**
+     * true se a phpoffice/phpspreadsheet está instalada (XLS, ODS e gerar modelo .xlsx dependem dela).
+     *
+     * @return bool
+     */
     public static function supportsPhpSpreadsheet()
     {
         return class_exists('PhpOffice\\PhpSpreadsheet\\IOFactory');
     }
 
+    /**
+     * Extensões aceitas: csv, txt, tsv, xlsx, xlsm e, com a phpspreadsheet, xls e ods.
+     *
+     * @return string[]
+     */
     public static function supportedExtensions()
     {
         $extensions = array_merge(self::$csvExtensions, ['xlsx', 'xlsm']);
@@ -200,6 +255,11 @@ class SheetToTableHelper
         return self::supportsPhpSpreadsheet() ? array_merge($extensions, ['xls', 'ods']) : $extensions;
     }
 
+    /**
+     * Esquece a estrutura das tabelas guardada em memória.
+     *
+     * @return void
+     */
     public static function clearCache()
     {
         self::$columnsCache = [];
@@ -209,11 +269,16 @@ class SheetToTableHelper
      * Estrutura da tabela
      * ================================================================= */
 
-    /*
-     * Campos da tabela, já interpretados:
-     * [NOME => ['name', 'type', 'base', 'length', 'bytes', 'unsigned',
-     *           'precision', 'scale', 'enum', 'nullable', 'default',
-     *           'has_default', 'auto', 'generated', 'required_value']]
+    /**
+     * Campos da tabela, já interpretados, indexados pelo nome.
+     *
+     * Cada campo traz: 'name', 'type', 'base', 'length', 'bytes', 'unsigned', 'precision', 'scale',
+     * 'enum', 'nullable', 'default', 'has_default', 'auto', 'generated', 'required_value'.
+     *
+     * @param string $table Nome da tabela (aceita #__).
+     * @param array<string, mixed> $options Opções: 'connection', 'columns' (estrutura manual), 'auto' (campos gerados pelo banco).
+     * @return array<string, array<string, mixed>>
+     * @throws SheetToTableException Se a tabela não existir, não tiver colunas ou a leitura falhar.
      */
     public static function tableColumns($table, array $options = [])
     {
@@ -254,15 +319,17 @@ class SheetToTableHelper
         return self::applyAutoOption($columns, $options);
     }
 
-    /*
-     * Campos que o arquivo precisa ter, conforme as opções:
-     *   'require'  => 'all' (padrão) todo campo importável;
-     *                 'not_null' só os NOT NULL sem valor padrão
-     *   'ignore'   => campos que nunca entram
-     *   'only'     => restringe aos campos listados (lista permitida)
-     *   'optional' => podem faltar no arquivo (o banco aplica o padrão)
-     *   'fixed'    => valores fixos; não precisam estar no arquivo
-     *   'auto'     => campos gerados pelo banco não detectados (identity do PostgreSQL)
+    /**
+     * Campos que o arquivo precisa ter, conforme as opções.
+     *
+     * Opções: 'require' ('all' padrão, ou 'not_null' só os NOT NULL sem padrão), 'ignore' (nunca entram),
+     * 'only' (lista permitida), 'optional' (podem faltar), 'fixed' (valores fixos, não precisam estar no
+     * arquivo), 'auto' (campos gerados pelo banco não detectados, ex.: identity do PostgreSQL).
+     *
+     * @param string $table Nome da tabela (aceita #__).
+     * @param array<string, mixed> $options Opções acima, mais 'connection'.
+     * @return string[] Nomes dos campos obrigatórios no arquivo.
+     * @throws SheetToTableException Se a tabela não existir ou não puder ser lida.
      */
     public static function expectedColumns($table, array $options = [])
     {
@@ -275,7 +342,14 @@ class SheetToTableHelper
      * Arquivo
      * ================================================================= */
 
-    // Nomes das abas (CSV tem uma só: 'CSV').
+    /**
+     * Nomes das abas do arquivo (CSV tem uma só: 'CSV').
+     *
+     * @param string|array{tmp_name: string, name?: string, error?: int} $file Caminho do arquivo ou item de $_FILES.
+     * @param array<string, mixed> $options Opções de leitura ('extension').
+     * @return string[]
+     * @throws SheetToTableException Se o arquivo não existir, estiver vazio ou for inválido.
+     */
     public static function sheets($file, array $options = [])
     {
         $source = self::source($file, $options);
@@ -297,8 +371,13 @@ class SheetToTableHelper
         return self::spreadsheetReader($source)->listWorksheetNames($source['path']);
     }
 
-    /*
-     * Cabeçalho: ['cabecalho' => [...], 'linha' => 1, 'aba' => '...', 'formato' => 'csv'].
+    /**
+     * Lê só o cabeçalho do arquivo.
+     *
+     * @param string|array{tmp_name: string, name?: string, error?: int} $file Caminho do arquivo ou item de $_FILES.
+     * @param array<string, mixed> $options Opções de leitura: 'header_row', 'sheet', 'delimiter', 'enclosure', 'encoding', 'extension', 'trim'.
+     * @return array{cabecalho: array<int, string>, linha: int, aba: string|null, formato: string}
+     * @throws SheetToTableException Se o arquivo for inválido.
      */
     public static function headers($file, array $options = [])
     {
@@ -323,15 +402,17 @@ class SheetToTableHelper
      * Casamento cabeçalho x campos
      * ================================================================= */
 
-    /*
+    /**
      * Núcleo puro (sem banco nem arquivo): casa campos com o cabeçalho.
-     * Devolve ['valido', 'mensagem', 'faltantes', 'duplicados', 'extras',
-     * 'sugestoes', 'mapeamento' => [CAMPO => posição]].
      *
-     * 'match' => 'normal' (padrão: ignora maiúsculas, acentos e trata
-     * espaço, hífen e _ como iguais: "Data Base" = DATA_BASE) ou 'strict'
-     * (só maiúsculas e espaços nas pontas). 'aliases' => [CAMPO => [...]],
-     * 'optional' => [...], 'extra_columns' => 'ignore' | 'error'.
+     * 'match' => 'normal' (padrão: ignora maiúsculas, acentos e trata espaço, hífen e _ como iguais:
+     * "Data Base" = DATA_BASE) ou 'strict' (só maiúsculas e espaços nas pontas).
+     * 'aliases' => [CAMPO => [...]], 'optional' => [...], 'extra_columns' => 'ignore' | 'error'.
+     *
+     * @param string[] $fields Campos esperados.
+     * @param array<int, mixed> $header Nomes do cabeçalho do arquivo.
+     * @param array{match?: string, aliases?: array<string, string|string[]>, optional?: string[], extra_columns?: string} $options
+     * @return array{valido: bool, mensagem: string, faltantes: string[], duplicados: string[], extras: string[], sugestoes: array<string, mixed>, mapeamento: array<string, int>} 'mapeamento' é CAMPO => posição (vazio se inválido).
      */
     public static function matchHeaders(array $fields, array $header, array $options = [])
     {
@@ -419,8 +500,17 @@ class SheetToTableHelper
         ];
     }
 
-    /*
-     * Confere só o cabeçalho do arquivo contra a tabela, sem gravar.
+    /**
+     * Confere só o cabeçalho do arquivo contra a tabela, sem ler as linhas nem gravar.
+     *
+     * Devolve o resultado de matchHeaders() mais cabecalho, linha_cabecalho, aba, campos_esperados,
+     * campos_fixos e campos_ignorados.
+     *
+     * @param string|array{tmp_name: string, name?: string, error?: int} $file Caminho do arquivo ou item de $_FILES.
+     * @param string $table Nome da tabela (aceita #__).
+     * @param array<string, mixed> $options Mesmas opções de import() que afetam cabeçalho e campos.
+     * @return array<string, mixed> Chaves: valido, mensagem, faltantes, duplicados, extras, sugestoes, mapeamento, cabecalho, linha_cabecalho, aba, campos_esperados, campos_fixos, campos_ignorados.
+     * @throws SheetToTableException Se o arquivo ou a tabela forem inválidos.
      */
     public static function validate($file, $table, array $options = [])
     {
@@ -440,14 +530,23 @@ class SheetToTableHelper
         ]);
     }
 
-    // Texto pronto para alerta (vazio quando está tudo certo).
+    /**
+     * Texto pronto para alerta (vazio quando está tudo certo).
+     *
+     * @param array<string, mixed> $result Retorno de validate() ou import().
+     * @return string
+     */
     public static function missingMessage(array $result)
     {
         return empty($result['valido']) ? (string) $result['mensagem'] : '';
     }
 
-    /*
-     * Erros agrupados para exibir: "Linha 37, campo DATA_BASE: Data inválida."
+    /**
+     * Erros em texto para exibir: "Linha 37, campo DATA_BASE: Data inválida."
+     *
+     * @param array<string, mixed> $result Retorno com a chave 'erros'.
+     * @param int $limit Máximo de linhas (mínimo 1).
+     * @return string[]
      */
     public static function errorLines(array $result, $limit = 100)
     {
@@ -464,8 +563,17 @@ class SheetToTableHelper
      * Prévia, processamento e importação
      * ================================================================= */
 
-    /*
+    /**
      * Primeiras linhas convertidas, com os erros de cada uma, sem gravar.
+     *
+     * Devolve o resumo de import() mais 'linhas' => [['linha', 'dados', 'erros'], ...].
+     *
+     * @param string|array{tmp_name: string, name?: string, error?: int} $file Caminho do arquivo ou item de $_FILES.
+     * @param string $table Nome da tabela (aceita #__).
+     * @param int $limit Quantidade de linhas (mínimo 1).
+     * @param array<string, mixed> $options Mesmas opções de import().
+     * @return array<string, mixed> Resumo (valido, mensagem, total_linhas, validas, com_erro, erros...) e 'linhas' => array<int, array{linha: int, dados: array<string, mixed>, erros: array}>.
+     * @throws SheetToTableException Se o arquivo ou a tabela forem inválidos.
      */
     public static function preview($file, $table, $limit = 10, array $options = [])
     {
@@ -484,11 +592,19 @@ class SheetToTableHelper
         return $summary;
     }
 
-    /*
-     * Lê, valida e converte; entrega lotes prontos para $callback($registros,
-     * $numeroDoLote) sem gravar nada (Laravel: DB::table()->insert($registros)).
-     * Linhas com erro não entram e aparecem em 'erros'. Com 'on_error' =>
-     * 'rollback', para de entregar lotes no primeiro erro.
+    /**
+     * Lê, valida e converte; entrega lotes prontos para $callback($registros, $numeroDoLote) sem gravar
+     * nada (Laravel: DB::table()->insert($registros)).
+     *
+     * Linhas com erro não entram e aparecem em 'erros'. Com 'on_error' => 'rollback', para de entregar
+     * lotes no primeiro erro.
+     *
+     * @param string|array{tmp_name: string, name?: string, error?: int} $file Caminho do arquivo ou item de $_FILES.
+     * @param string $table Nome da tabela (aceita #__).
+     * @param callable(array<int, array<string, mixed>> $registros, int $numeroDoLote): mixed $callback Recebe cada lote.
+     * @param array<string, mixed> $options Mesmas opções de import(); com 'columns' a estrutura vem manual.
+     * @return array<string, mixed> Resumo: valido, mensagem, total_linhas, validas, com_erro, puladas, lotes, erros, erros_truncados, leitura_interrompida.
+     * @throws SheetToTableException Se o arquivo ou a tabela forem inválidos.
      */
     public static function process($file, $table, callable $callback, array $options = [])
     {
@@ -501,13 +617,18 @@ class SheetToTableHelper
         }, ['abort' => $abort]);
     }
 
-    /*
-     * Importa para a tabela. Veja os MODOS e opções no topo da classe.
+    /**
+     * Importa o arquivo para a tabela. Veja os MODOS e opções no topo da classe.
      *
-     * Retorno: ['valido', 'mensagem', 'total_linhas', 'gravadas',
-     * 'com_erro', 'apagadas', 'ignoradas_duplicadas', 'lotes',
-     * 'erros' => [['linha', 'campo', 'mensagem', 'valor']],
-     * 'erros_truncados', 'rollback', 'modo', 'tempo_segundos', ...].
+     * Modos ('mode'): append, replace, upsert, insert_new. Erros ('on_error'): rollback (padrão) ou skip.
+     * Cabeçalho inválido ou linhas com erro voltam em 'valido' => false, sem lançar exceção.
+     *
+     * @param string|array{tmp_name: string, name?: string, error?: int} $file Caminho do arquivo ou item de $_FILES.
+     * @param string $table Nome da tabela (aceita #__).
+     * @param array<string, mixed> $options 'mode', 'on_error', 'batch_size', 'atomic', 'validate_first', 'dry_run', 'on_progress', 'replace_where', 'replace_by', 'replace_strategy', 'unique_by', 'charset', 'connection', além das de validate() (ignore, only, optional, fixed, aliases...).
+     * @return array{valido: bool, mensagem: string, total_linhas: int, validas: int, com_erro: int, puladas: int, gravadas: int, apagadas: int, ignoradas_duplicadas: int, lotes: int, erros: array<int, array{linha: int, campo: string|null, mensagem: string, valor?: mixed}>, erros_truncados: bool, leitura_interrompida: bool, rollback: bool, modo?: string, dry_run?: bool, tempo_segundos?: float, memoria_pico_mb?: float}
+     * @throws SheetToTableException Arquivo ou tabela inválidos, ou falha ao gravar no banco.
+     * @example $res = SheetToTableHelper::import($arquivo, '#__minha_tabela', ['mode' => 'replace']);
      */
     public static function import($file, $table, array $options = [])
     {
@@ -703,9 +824,15 @@ class SheetToTableHelper
         return $finish($summary, $message);
     }
 
-    /*
-     * Arquivo modelo só com o cabeçalho que a tabela espera. CSV (com ; e
-     * BOM para o Excel abrir com acentos) ou XLSX/ODS (phpspreadsheet).
+    /**
+     * Arquivo modelo só com o cabeçalho que a tabela espera. CSV (com ; e BOM para o Excel abrir
+     * com acentos) ou XLSX/ODS (phpspreadsheet).
+     *
+     * @param string $table Nome da tabela (aceita #__).
+     * @param string $destination Caminho do arquivo a criar; a extensão define o formato.
+     * @param array<string, mixed> $options Opções de campos de import() e 'delimiter' (CSV).
+     * @return string O próprio $destination.
+     * @throws SheetToTableException Se a pasta não for gravável, o arquivo não puder ser criado ou faltar a phpspreadsheet.
      */
     public static function template($table, $destination, array $options = [])
     {
@@ -754,17 +881,44 @@ class SheetToTableHelper
      * Ganchos usados dentro de closures (não chame direto)
      * ================================================================= */
 
+    /**
+     * Gancho usado dentro de closures de import(); não chame direto.
+     *
+     * @param string|array{tmp_name: string, name?: string, error?: int} $file
+     * @param string $table
+     * @param array<string, mixed> $options
+     * @param callable $onBatch
+     * @param array<string, mixed> $internal
+     * @return array<string, mixed>
+     */
     public static function runFor($file, $table, array $options, callable $onBatch, array $internal)
     {
         return self::run($file, $table, $options, $onBatch, $internal);
     }
 
+    /**
+     * Gancho usado dentro de closures de import(); não chame direto.
+     *
+     * @param object $orm
+     * @param string $table
+     * @param array<string, array<string, mixed>> $columns
+     * @param array<int, array<string, mixed>> $batch
+     * @param array<string, mixed> $options
+     * @param array<string, mixed> $state Estado da gravação (por referência).
+     * @return array<int, array<string, mixed>> Erros do banco por linha.
+     */
     public static function writeBatchFor($orm, $table, array $columns, array $batch, array $options, array &$state)
     {
         return self::writeBatch($orm, $table, $columns, $batch, $options, $state);
     }
 
-    // Registro para fora: "padrão do banco" sai do array (ou vira null para exibir).
+    /**
+     * Registro para fora: "padrão do banco" sai do array (ou vira null para exibir).
+     *
+     * @param array<string, mixed> $record
+     * @param bool $asNull true troca o marcador por null em vez de remover a chave.
+     * @return array<string, mixed>
+     */
     public static function exportRecord(array $record, $asNull = false)
     {
         foreach ($record as $field => $value) {
@@ -1256,10 +1410,13 @@ class SheetToTableHelper
      * Regras para planilhas (no formato de closure do ValidationHelper)
      * ================================================================= */
 
-    /*
-     * Não pode repetir dentro do arquivo:
-     *   'ID_PRODUTO' => ['required', SheetToTableHelper::ruleUnique()]
-     * Guarda um hash por valor (1 milhão de valores ~ 80 MB).
+    /**
+     * Regra para planilhas: o valor não pode repetir dentro do arquivo. Guarda um hash por valor
+     * (1 milhão de valores ~ 80 MB). Formato de closure do ValidationHelper.
+     *
+     * @param string|null $message Mensagem de erro personalizada.
+     * @return Closure(mixed $value): (true|string) Devolve true ou a mensagem de erro.
+     * @example 'ID_PRODUTO' => ['required', SheetToTableHelper::ruleUnique()]
      */
     public static function ruleUnique($message = null)
     {
@@ -1282,11 +1439,18 @@ class SheetToTableHelper
         };
     }
 
-    /*
-     * Valor precisa existir em outra tabela. Carrega os valores uma vez só
-     * (OrmTables), em vez de uma consulta por linha:
-     *   'NUM_COOP' => SheetToTableHelper::ruleExists('cooperativas', 'NUM_COOP', ['connection' => 'upload'])
+    /**
+     * Regra para planilhas: o valor precisa existir em outra tabela. Carrega os valores uma vez só
+     * (OrmTables), em vez de uma consulta por linha. Formato de closure do ValidationHelper.
+     *
      * $options['where'] = function ($query) { $query->where('ativo', 1); }
+     *
+     * @param string $table Tabela de referência (aceita #__).
+     * @param string $column Coluna com os valores válidos.
+     * @param array{connection?: string|null, where?: callable} $options Conexão e filtro opcional da consulta.
+     * @param string|null $message Mensagem de erro personalizada.
+     * @return Closure(mixed $value): (true|string) Devolve true ou a mensagem de erro.
+     * @example 'NUM_COOP' => SheetToTableHelper::ruleExists('cooperativas', 'NUM_COOP', ['connection' => 'upload'])
      */
     public static function ruleExists($table, $column, array $options = [], $message = null)
     {

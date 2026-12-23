@@ -2,23 +2,23 @@
 
 defined('_JEXEC') or die;
 
-/*
- * E-mails transacionais pelo mailer do Joomla (configuração global:
- * PHP mail, Sendmail ou SMTP): templates com variáveis escapadas, HTML
- * com texto alternativo gerado, anexos, cópia, cópia oculta, resposta,
- * log de falhas e envio pela fila.
+/**
+ * E-mails transacionais pelo mailer do Joomla (configuração global: PHP mail, Sendmail ou SMTP):
+ * templates com variáveis escapadas, HTML com texto alternativo gerado, anexos, cópia, cópia oculta,
+ * resposta, log de falhas e envio pela fila.
  *
- *   $r = MailHelper::send(array(
- *       'to' => $cliente->email,
- *       'subject' => 'Pedido {{ pedido.numero }} confirmado',
- *       'template' => 'pedido-confirmado',
- *       'data' => array('cliente' => $cliente, 'pedido' => $pedido),
- *   ));
- *   if (!$r['success']) { ... $r['mensagem'] }
+ *     $r = MailHelper::send(array(
+ *         'to' => $cliente->email,
+ *         'subject' => 'Pedido {{ pedido.numero }} confirmado',
+ *         'template' => 'pedido-confirmado',
+ *         'data' => array('cliente' => $cliente, 'pedido' => $pedido),
+ *     ));
+ *     if (!$r['success']) { ... $r['mensagem'] }
  *
  * Não lança exceção: devolve array('success', 'status', 'mensagem', 'data', 'errors').
+ *
+ * @see docs/mail-helper.html
  */
-
 class MailHelper
 {
     private static $templateDirectory = null;
@@ -39,14 +39,22 @@ class MailHelper
     // Configuração
     // ------------------------------------------------------------------
 
-    /*
+    /**
      * Pasta dos templates: <pasta>/<nome>.html (e opcional <nome>.txt).
+     *
+     * @param string $directory Caminho da pasta (barra final é removida).
+     * @return void
      */
     public static function setTemplateDirectory($directory)
     {
         self::$templateDirectory = rtrim((string) $directory, '/\\');
     }
 
+    /**
+     * Pasta dos templates em uso (padrão: JPATH_COMPONENT/emails, ou '' se não houver componente).
+     *
+     * @return string
+     */
     public static function getTemplateDirectory()
     {
         if (self::$templateDirectory !== null) {
@@ -56,30 +64,50 @@ class MailHelper
         return defined('JPATH_COMPONENT') ? JPATH_COMPONENT . '/emails' : '';
     }
 
-    /*
-     * Layout em volta de todos os e-mails HTML (cabeçalho, rodapé, logo):
-     * nome de um template que contém {!! conteudo !!}. null desliga.
+    /**
+     * Layout em volta de todos os e-mails HTML (cabeçalho, rodapé, logo).
+     *
+     * É o nome de um template que contém {!! conteudo !!}. null desliga.
+     *
+     * @param string|null $template Nome do template do layout, ou null.
+     * @return void
      */
     public static function setLayout($template)
     {
         self::$layout = $template === null ? null : (string) $template;
     }
 
-    /*
+    /**
      * Remetente padrão (no lugar do mailfrom/fromname da configuração global).
+     *
+     * @param string $email E-mail do remetente.
+     * @param string $name Nome do remetente.
+     * @return void
      */
     public static function setDefaultFrom($email, $name = '')
     {
         self::$defaultFrom = array((string) $email, (string) $name);
     }
 
+    /**
+     * Endereço de resposta padrão, usado quando o e-mail não traz 'reply_to'.
+     *
+     * @param string $email E-mail para resposta.
+     * @param string $name Nome para resposta.
+     * @return void
+     */
     public static function setDefaultReplyTo($email, $name = '')
     {
         self::$defaultReplyTo = array((string) $email, (string) $name);
     }
 
-    /*
+    /**
      * Modo de teste: nada é enviado; os e-mails ficam em MailHelper::sent().
+     *
+     * Zera a lista de e-mails registrados a cada chamada.
+     *
+     * @param bool $fake true liga o modo de teste, false volta ao envio real.
+     * @return void
      */
     public static function fake($fake = true)
     {
@@ -87,11 +115,22 @@ class MailHelper
         self::$sent = array();
     }
 
+    /**
+     * E-mails registrados no modo de teste (veja fake()), já montados como em build().
+     *
+     * @return array<int, array{to: array<string, string>, cc: array<string, string>, bcc: array<string, string>, reply_to: array<string, string>, from: array{0: string, 1: string}, subject: string, html: string, text: string, attachments: array<int, array{path: string, name: string}>, headers: array<string, string>}>
+     */
     public static function sent()
     {
         return self::$sent;
     }
 
+    /**
+     * Tipo de job usado por queue() (padrão 'helpers_mail').
+     *
+     * @param string $type Tipo do job no JobRegistry.
+     * @return void
+     */
     public static function setQueueType($type)
     {
         self::$queueType = (string) $type;
@@ -101,11 +140,19 @@ class MailHelper
     // Envio
     // ------------------------------------------------------------------
 
-    /*
-     * Chaves: to, cc, bcc (texto, lista ou array(email => nome)),
-     * subject, html, text, template, data, layout (false desliga),
-     * from (email ou array(email, nome)), reply_to, attachments (caminhos
-     * ou array('path' => ..., 'name' => ...)), headers.
+    /**
+     * Envia um e-mail agora pelo mailer do Joomla.
+     *
+     * Chaves: to, cc, bcc (texto, lista ou array(email => nome)), subject, html, text, template, data,
+     * layout (false desliga), from (email ou array(email, nome)), reply_to, attachments (caminhos ou
+     * array('path' => ..., 'name' => ...)), headers. No modo de teste (fake) só registra o e-mail.
+     * Não lança exceção: em erro devolve success false, com a mensagem em errors['_system'].
+     *
+     * @param array{to: string|string[]|array<string, string>, cc?: string|string[]|array<string, string>, bcc?: string|string[]|array<string, string>, subject?: string, html?: string, text?: string, template?: string, data?: array<string, mixed>, layout?: string|false|null, from?: string|array{0: string, 1?: string}, reply_to?: string|string[]|array<string, string>, attachments?: array<int, string|array{path: string, name?: string}>, headers?: array<string, string>} $mail Dados do e-mail.
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: array<string, string[]>}
+     *    Em sucesso, data['to'] traz os destinatários (array<int, string>).
+     *
+     * @example MailHelper::send(array('to' => $email, 'subject' => 'Olá {{ nome }}', 'template' => 'boas-vindas', 'data' => array('nome' => $nome)));
      */
     public static function send(array $mail)
     {
@@ -176,11 +223,16 @@ class MailHelper
         }
     }
 
-    /*
-     * Coloca o envio na fila (QueueHelper): a página responde na hora e o
-     * worker envia, com novas tentativas se o servidor de e-mail falhar.
-     * O conteúdo é montado já (erros de template aparecem aqui), e o
-     * worker só envia. Devolve o resultado do QueueHelper::push().
+    /**
+     * Coloca o envio na fila (QueueHelper): a página responde na hora e o worker envia, com novas
+     * tentativas se o servidor de e-mail falhar.
+     *
+     * O conteúdo é montado já (erros de template aparecem aqui) e o worker só envia. Exige o QueueHelper
+     * carregado e o job registrado no worker (veja registerJob()). Não lança exceção.
+     *
+     * @param array{to: string|string[]|array<string, string>, cc?: string|string[]|array<string, string>, bcc?: string|string[]|array<string, string>, subject?: string, html?: string, text?: string, template?: string, data?: array<string, mixed>, layout?: string|false|null, from?: string|array{0: string, 1?: string}, reply_to?: string|string[]|array<string, string>, attachments?: array<int, string|array{path: string, name?: string}>, headers?: array<string, string>} $mail Dados do e-mail (as mesmas chaves de send()).
+     * @param array<string, mixed> $options Opções do QueueHelper::push() (queue, delay_seconds, prioridade...).
+     * @return array<string, mixed> Resultado do QueueHelper::push() (success, status, mensagem, data) ou, em erro de montagem, o mesmo formato de send().
      */
     public static function queue(array $mail, array $options = array())
     {
@@ -222,9 +274,13 @@ class MailHelper
         }
     }
 
-    /*
-     * Registra o job de envio no JobRegistry (o worker precisa disto no
-     * bootstrap: chame MailHelper::registerJob() no arquivo de jobs).
+    /**
+     * Registra o job de envio no JobRegistry (o worker precisa disto no bootstrap: chame no arquivo de jobs).
+     *
+     * Não faz nada se o JobRegistry não estiver carregado ou o tipo já estiver registrado.
+     *
+     * @param string $queue Fila do job de e-mail.
+     * @return void
      */
     public static function registerJob($queue = 'emails')
     {
@@ -233,9 +289,15 @@ class MailHelper
         }
     }
 
-    /*
-     * Monta o e-mail sem enviar (para pré-visualizar ou testar):
-     * array(to, cc, bcc, reply_to, from, subject, html, text, attachments, headers).
+    /**
+     * Monta o e-mail sem enviar (para pré-visualizar ou testar).
+     *
+     * Aceita as mesmas chaves de send(). Valida destinatários, assunto, conteúdo e remetente.
+     *
+     * @param array{to: string|string[]|array<string, string>, cc?: string|string[]|array<string, string>, bcc?: string|string[]|array<string, string>, subject?: string, html?: string, text?: string, template?: string, data?: array<string, mixed>, layout?: string|false|null, from?: string|array{0: string, 1?: string}, reply_to?: string|string[]|array<string, string>, attachments?: array<int, string|array{path: string, name?: string}>, headers?: array<string, string>} $mail Dados do e-mail.
+     * @return array{to: array<string, string>, cc: array<string, string>, bcc: array<string, string>, reply_to: array<string, string>, from: array{0: string, 1: string}, subject: string, html: string, text: string, attachments: array<int, array{path: string, name: string}>, headers: array<string, string>}
+     * @throws InvalidArgumentException Se faltar destinatário, assunto ou conteúdo, ou houver e-mail, remetente, anexo ou cabeçalho inválido.
+     * @throws RuntimeException Se o template não existir ou não houver remetente configurável.
      */
     public static function build(array $mail)
     {
@@ -323,11 +385,20 @@ class MailHelper
         );
     }
 
-    /*
-     * Substitui {{ variavel }} (escapada para HTML), {!! variavel !!}
-     * (sem escapar: só para HTML que você mesmo montou) e caminhos com
-     * ponto ({{ pedido.cliente.nome }}). Filtros: {{ total | money }},
-     * {{ data | date }}, {{ nome | upper }}. Variável ausente vira ''.
+    /**
+     * Substitui as variáveis de um template.
+     *
+     * {{ variavel }} é escapada para HTML; {!! variavel !!} entra sem escapar (só para HTML que você mesmo montou);
+     * caminhos com ponto funcionam ({{ pedido.cliente.nome }}). Filtros: {{ total | money }}, {{ data | date }},
+     * {{ nome | upper }} (money, number, date, datetime, upper, lower, nl2br). Variável ausente vira ''.
+     * Uma passada só: o que é inserido nunca é processado de novo.
+     *
+     * @param string $template Texto com as variáveis.
+     * @param array<string, mixed> $data Valores disponíveis (arrays e objetos aninhados).
+     * @param bool $html true escapa para HTML; false deixa o texto puro.
+     * @return string
+     *
+     * @example MailHelper::render('Olá {{ cliente.nome | upper }}', array('cliente' => array('nome' => 'Ana')));
      */
     public static function render($template, array $data = array(), $html = true)
     {
@@ -356,9 +427,11 @@ class MailHelper
         );
     }
 
-    /*
-     * Versão texto de um HTML: parágrafos e quebras viram linhas, links
-     * viram "texto (url)", listas viram "- item".
+    /**
+     * Versão texto de um HTML: parágrafos e quebras viram linhas, links viram "texto (url)", listas viram "- item".
+     *
+     * @param string $html HTML de origem.
+     * @return string
      */
     public static function htmlToText($html)
     {
@@ -383,6 +456,15 @@ class MailHelper
     // Internos (value e filter são públicos só para as closures do render)
     // ------------------------------------------------------------------
 
+    /**
+     * Lê um valor de $data por caminho com ponto (a.b.c); aceita arrays e objetos. Ausente devolve ''.
+     *
+     * Público só para as closures do render(); prefira render().
+     *
+     * @param array<string, mixed> $data Dados.
+     * @param string $path Caminho, ex.: 'pedido.cliente.nome'.
+     * @return mixed
+     */
     public static function value(array $data, $path)
     {
         $value = $data;
@@ -400,6 +482,15 @@ class MailHelper
         return $value;
     }
 
+    /**
+     * Aplica um filtro de template a um valor (money, number, date, datetime, upper, lower, nl2br).
+     *
+     * Sem filtro (ou filtro desconhecido) converte para texto. Público só para as closures do render().
+     *
+     * @param mixed $value Valor de entrada.
+     * @param string $filter Nome do filtro.
+     * @return string
+     */
     public static function filter($value, $filter)
     {
         switch ($filter) {

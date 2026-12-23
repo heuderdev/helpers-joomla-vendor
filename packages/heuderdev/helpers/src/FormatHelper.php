@@ -2,28 +2,38 @@
 
 defined('_JEXEC') or die;
 
-/*
+/**
  * Formatação brasileira para telas, e-mails, PDFs e exportações:
  * dinheiro (inclusive em centavos), números, documentos, telefone, CEP,
  * slug, resumo de texto, bytes, plural e nomes.
+ *
+ * Nunca lança exceção: valor que não dá para formatar volta como veio
+ * (texto) ou vazio (null).
  *
  *   FormatHelper::money(1234.5);            // 'R$ 1.234,50'
  *   FormatHelper::toCents('R$ 1.234,56');   // 123456
  *   FormatHelper::cpfCnpj('11222333000181'); // '11.222.333/0001-81'
  *   FormatHelper::slug('Pão de Açúcar!');   // 'pao-de-acucar'
  *
- * Nunca lança exceção: valor que não dá para formatar volta como veio
- * (texto) ou vazio (null).
+ * @see docs/format-helper.html
  */
-
 class FormatHelper
 {
     // ------------------------------------------------------------------
     // Dinheiro e números
     // ------------------------------------------------------------------
 
-    /*
-     * 'R$ 1.234,50'. $value: número, texto ("1234.5", "1.234,50") ou null.
+    /**
+     * Formata como dinheiro brasileiro: 'R$ 1.234,50'.
+     *
+     * Valor que não é número devolve ''. Negativo recebe '-' na frente (exceto quando arredonda para zero).
+     *
+     * @param int|float|string|null $value Número, texto ("1234.5", "1.234,50") ou null.
+     * @param bool $symbol Inclui o prefixo 'R$ '.
+     * @param int $decimals Casas decimais.
+     * @return string
+     *
+     * @example FormatHelper::money(1234.5); // 'R$ 1.234,50'
      */
     public static function money($value, $symbol = true, $decimals = 2)
     {
@@ -38,8 +48,16 @@ class FormatHelper
         return ($number < 0 && round(abs($number), (int) $decimals) > 0 ? '-' : '') . ($symbol ? 'R$ ' : '') . $text;
     }
 
-    /*
+    /**
      * Centavos inteiros (como gateways de pagamento guardam) para 'R$ 12,34'.
+     *
+     * null ou '' devolve ''.
+     *
+     * @param int|string|null $cents Valor em centavos.
+     * @param bool $symbol Inclui o prefixo 'R$ '.
+     * @return string
+     *
+     * @example FormatHelper::moneyFromCents(1234); // 'R$ 12,34'
      */
     public static function moneyFromCents($cents, $symbol = true)
     {
@@ -52,9 +70,15 @@ class FormatHelper
         return ($cents < 0 ? '-' : '') . ($symbol ? 'R$ ' : '') . number_format(intdiv(abs($cents), 100), 0, ',', '.') . ',' . str_pad((string) (abs($cents) % 100), 2, '0', STR_PAD_LEFT);
     }
 
-    /*
-     * Valor digitado ou do banco para centavos inteiros, sem erro de
-     * ponto flutuante: 'R$ 1.234,56' -> 123456; '19.9' -> 1990; 0.1 + 0.2 -> 30.
+    /**
+     * Valor digitado ou do banco para centavos inteiros, sem erro de ponto flutuante.
+     *
+     * 'R$ 1.234,56' -> 123456; '19.9' -> 1990; 0.1 + 0.2 -> 30. Arredonda a partir da 3ª casa (meio para cima).
+     *
+     * @param int|float|string|null $value Número ou texto numérico (formato brasileiro ou internacional).
+     * @return int|null null se não for um número válido.
+     *
+     * @example FormatHelper::toCents('R$ 1.234,56'); // 123456
      */
     public static function toCents($value)
     {
@@ -86,9 +110,13 @@ class FormatHelper
         return $negative ? -$cents : $cents;
     }
 
-    /*
-     * Texto com número em formato brasileiro ou internacional para float
-     * (null se não for número): '1.234,56', '1,234.56', 'R$ 99,90', '12,5%'.
+    /**
+     * Texto com número em formato brasileiro ou internacional para float.
+     *
+     * Aceita '1.234,56', '1,234.56', 'R$ 99,90' e '12,5%'.
+     *
+     * @param mixed $value Número ou texto numérico.
+     * @return float|null null se não for número.
      */
     public static function toNumber($value)
     {
@@ -101,6 +129,13 @@ class FormatHelper
         return $number === null ? null : (float) $number;
     }
 
+    /**
+     * Número com separadores brasileiros ('1.234,50'); '' se não for número.
+     *
+     * @param int|float|string|null $value Número ou texto numérico.
+     * @param int $decimals Casas decimais.
+     * @return string
+     */
     public static function number($value, $decimals = 2)
     {
         $number = self::toNumber($value);
@@ -108,6 +143,12 @@ class FormatHelper
         return $number === null ? '' : number_format($number, (int) $decimals, ',', '.');
     }
 
+    /**
+     * Número arredondado para inteiro com separador de milhar ('1.235'); '' se não for número.
+     *
+     * @param int|float|string|null $value Número ou texto numérico.
+     * @return string
+     */
     public static function integer($value)
     {
         $number = self::toNumber($value);
@@ -115,8 +156,15 @@ class FormatHelper
         return $number === null ? '' : number_format(round($number), 0, ',', '.');
     }
 
-    /*
-     * 12.5 -> '12,5%'. Com $fraction = true, 0.125 -> '12,5%'.
+    /**
+     * Porcentagem: 12.5 -> '12,5%'. Com $fraction = true, 0.125 -> '12,5%'.
+     *
+     * '' se $value não for número.
+     *
+     * @param int|float|string|null $value Número ou texto numérico.
+     * @param int $decimals Casas decimais.
+     * @param bool $fraction true quando $value é fração (0.125 = 12,5%).
+     * @return string
      */
     public static function percent($value, $decimals = 1, $fraction = false)
     {
@@ -129,8 +177,12 @@ class FormatHelper
         return number_format($fraction ? $number * 100 : $number, (int) $decimals, ',', '.') . '%';
     }
 
-    /*
-     * 1536 -> '1,5 KB'.
+    /**
+     * Tamanho legível: 1536 -> '1,5 KB' (unidades B, KB, MB, GB, TB).
+     *
+     * @param int|float|string $bytes Tamanho em bytes (negativo vira 0).
+     * @param int $decimals Casas decimais (ignorado em bytes puros).
+     * @return string
      */
     public static function bytes($bytes, $decimals = 1)
     {
@@ -146,11 +198,23 @@ class FormatHelper
     // Documentos e contatos
     // ------------------------------------------------------------------
 
+    /**
+     * Remove tudo que não é dígito.
+     *
+     * @param mixed $value Texto de entrada (convertido para string).
+     * @return string
+     */
     public static function onlyDigits($value)
     {
         return preg_replace('/\D+/', '', (string) $value);
     }
 
+    /**
+     * Formata CPF ('111.222.333-44'); se não tiver 11 dígitos devolve o valor como veio.
+     *
+     * @param mixed $value CPF com ou sem máscara.
+     * @return string
+     */
     public static function cpf($value)
     {
         $digits = self::onlyDigits($value);
@@ -158,6 +222,12 @@ class FormatHelper
         return strlen($digits) === 11 ? preg_replace('/^(\d{3})(\d{3})(\d{3})(\d{2})$/', '$1.$2.$3-$4', $digits) : (string) $value;
     }
 
+    /**
+     * Formata CNPJ ('11.222.333/0001-81'); se não tiver 14 dígitos devolve o valor como veio.
+     *
+     * @param mixed $value CNPJ com ou sem máscara.
+     * @return string
+     */
     public static function cnpj($value)
     {
         $digits = self::onlyDigits($value);
@@ -165,6 +235,12 @@ class FormatHelper
         return strlen($digits) === 14 ? preg_replace('/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/', '$1.$2.$3/$4-$5', $digits) : (string) $value;
     }
 
+    /**
+     * Formata como CNPJ (14 dígitos) ou CPF (11 dígitos); outro tamanho volta como veio.
+     *
+     * @param mixed $value CPF ou CNPJ, com ou sem máscara.
+     * @return string
+     */
     public static function cpfCnpj($value)
     {
         $length = strlen(self::onlyDigits($value));
@@ -172,6 +248,12 @@ class FormatHelper
         return $length === 14 ? self::cnpj($value) : ($length === 11 ? self::cpf($value) : (string) $value);
     }
 
+    /**
+     * Formata CEP ('12345-678'); se não tiver 8 dígitos devolve o valor como veio.
+     *
+     * @param mixed $value CEP com ou sem máscara.
+     * @return string
+     */
     public static function cep($value)
     {
         $digits = self::onlyDigits($value);
@@ -179,9 +261,14 @@ class FormatHelper
         return strlen($digits) === 8 ? substr($digits, 0, 5) . '-' . substr($digits, 5) : (string) $value;
     }
 
-    /*
+    /**
+     * Formata telefone brasileiro.
+     *
      * '11987654321' -> '(11) 98765-4321'; '1133334444' -> '(11) 3333-4444';
-     * '+55 11 98765-4321' -> '(11) 98765-4321'. 0800 -> '0800 123 4567'.
+     * '+55 11 98765-4321' -> '(11) 98765-4321'; 0800 -> '0800 123 4567'. Outro formato volta como veio.
+     *
+     * @param mixed $value Telefone com ou sem máscara e DDI.
+     * @return string
      */
     public static function phone($value)
     {
@@ -206,8 +293,11 @@ class FormatHelper
         return (string) $value;
     }
 
-    /*
-     * Número para link do WhatsApp (wa.me): só dígitos com o 55.
+    /**
+     * Número para link do WhatsApp (wa.me): só dígitos, com o 55 na frente quando faltar.
+     *
+     * @param mixed $value Telefone com ou sem máscara.
+     * @return string
      */
     public static function whatsapp($value)
     {
@@ -224,8 +314,13 @@ class FormatHelper
     // Texto
     // ------------------------------------------------------------------
 
-    /*
-     * 'Pão de Açúcar — Promoção!' -> 'pao-de-acucar-promocao'.
+    /**
+     * Texto para slug de URL: 'Pão de Açúcar — Promoção!' -> 'pao-de-acucar-promocao'.
+     *
+     * @param mixed $text Texto de entrada.
+     * @param string $separator Separador entre palavras.
+     * @param int $maxLength Tamanho máximo do slug (0 = sem limite).
+     * @return string
      */
     public static function slug($text, $separator = '-', $maxLength = 0)
     {
@@ -241,6 +336,12 @@ class FormatHelper
         return $text;
     }
 
+    /**
+     * Troca letras acentuadas e alguns símbolos tipográficos por equivalentes ASCII.
+     *
+     * @param mixed $text Texto de entrada.
+     * @return string
+     */
     public static function removeAccents($text)
     {
         $map = array(
@@ -257,9 +358,15 @@ class FormatHelper
         return strtr((string) $text, $map);
     }
 
-    /*
+    /**
      * Resume o texto sem cortar palavras: limit('Uma frase bem longa', 12) -> 'Uma frase…'.
+     *
      * Remove HTML antes; conta caracteres (acentos e emojis contam 1).
+     *
+     * @param mixed $text Texto (pode ter HTML).
+     * @param int $max Tamanho máximo, contando o sufixo.
+     * @param string $end Sufixo quando o texto é cortado.
+     * @return string
      */
     public static function limit($text, $max = 100, $end = '…')
     {
@@ -282,9 +389,16 @@ class FormatHelper
         return rtrim($cut, " \t,.;:-") . $end;
     }
 
-    /*
-     * plural(1, 'item', 'itens') -> '1 item'; plural(3, ...) -> '3 itens'; 0 -> '0 itens'.
+    /**
+     * Contagem com singular/plural: plural(1, 'item', 'itens') -> '1 item'; plural(3, ...) -> '3 itens'.
+     *
      * Com $zero: plural(0, 'item', 'itens', 'Nenhum item') -> 'Nenhum item'.
+     *
+     * @param int|string $count Quantidade.
+     * @param string $singular Texto para 1 (ou -1).
+     * @param string $plural Texto para os demais.
+     * @param string|null $zero Texto devolvido quando $count é 0; null usa o plural.
+     * @return string
      */
     public static function plural($count, $singular, $plural, $zero = null)
     {
@@ -297,8 +411,13 @@ class FormatHelper
         return number_format($count, 0, ',', '.') . ' ' . (abs($count) === 1 ? $singular : $plural);
     }
 
-    /*
-     * 'MARIA DA SILVA' / 'maria da silva' -> 'Maria da Silva'.
+    /**
+     * Nome próprio com maiúsculas: 'MARIA DA SILVA' / 'maria da silva' -> 'Maria da Silva'.
+     *
+     * Preposições (da, de, do, das, dos, e, di, du, del, van, von) ficam em minúsculas, exceto na primeira palavra.
+     *
+     * @param mixed $text Nome de entrada.
+     * @return string
      */
     public static function name($text)
     {
@@ -316,8 +435,12 @@ class FormatHelper
         return implode(' ', $words);
     }
 
-    /*
-     * 'Maria da Silva' -> 'MS' (avatar).
+    /**
+     * Iniciais para avatar: 'Maria da Silva' -> 'MS'. Ignora da, de, do, das, dos, e.
+     *
+     * @param mixed $text Nome completo.
+     * @param int $max Máximo de letras (usa a última palavra como última inicial).
+     * @return string '' se não houver palavras.
      */
     public static function initials($text, $max = 2)
     {

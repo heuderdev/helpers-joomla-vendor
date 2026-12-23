@@ -2,82 +2,204 @@
 
 defined('_JEXEC') or die;
 
+/**
+ * Trilha de auditoria: grava quem fez o quê, em qual registro, com dados antes/depois (senhas e tokens mascarados).
+ *
+ * Grava na tabela de auditoria (padrão '#__audit_logs') via OrmTables e nunca interrompe a aplicação:
+ * falhas viram log interno e o método devolve 0 (ou null/array vazio nas consultas).
+ *
+ * @see docs/audit-helper.html
+ */
 class AuditHelper
 {
+    /**
+     * @var string Nível de severidade 'debug'.
+     */
     const LEVEL_DEBUG = 'debug';
 
+    /**
+     * @var string Nível de severidade 'info'.
+     */
     const LEVEL_INFO = 'info';
 
+    /**
+     * @var string Nível de severidade 'notice'.
+     */
     const LEVEL_NOTICE = 'notice';
 
+    /**
+     * @var string Nível de severidade 'warning'.
+     */
     const LEVEL_WARNING = 'warning';
 
+    /**
+     * @var string Nível de severidade 'error'.
+     */
     const LEVEL_ERROR = 'error';
 
+    /**
+     * @var string Nível de severidade 'critical'.
+     */
     const LEVEL_CRITICAL = 'critical';
 
+    /**
+     * @var string Status do resultado 'success'.
+     */
     const STATUS_SUCCESS = 'success';
 
+    /**
+     * @var string Status do resultado 'failure'.
+     */
     const STATUS_FAILURE = 'failure';
 
+    /**
+     * @var string Status do resultado 'denied'.
+     */
     const STATUS_DENIED = 'denied';
 
+    /**
+     * @var string Status do resultado 'pending'.
+     */
     const STATUS_PENDING = 'pending';
 
+    /**
+     * @var string Status do resultado 'cancelled'.
+     */
     const STATUS_CANCELLED = 'cancelled';
 
+    /**
+     * @var string Nome de evento 'created'.
+     */
     const EVENT_CREATED = 'created';
 
+    /**
+     * @var string Nome de evento 'updated'.
+     */
     const EVENT_UPDATED = 'updated';
 
+    /**
+     * @var string Nome de evento 'deleted'.
+     */
     const EVENT_DELETED = 'deleted';
 
+    /**
+     * @var string Nome de evento 'restored'.
+     */
     const EVENT_RESTORED = 'restored';
 
+    /**
+     * @var string Nome de evento 'viewed'.
+     */
     const EVENT_VIEWED = 'viewed';
 
+    /**
+     * @var string Nome de evento 'downloaded'.
+     */
     const EVENT_DOWNLOADED = 'downloaded';
 
+    /**
+     * @var string Nome de evento 'exported'.
+     */
     const EVENT_EXPORTED = 'exported';
 
+    /**
+     * @var string Nome de evento 'imported'.
+     */
     const EVENT_IMPORTED = 'imported';
 
+    /**
+     * @var string Nome de evento 'uploaded'.
+     */
     const EVENT_UPLOADED = 'uploaded';
 
+    /**
+     * @var string Nome de evento 'login'.
+     */
     const EVENT_LOGIN = 'login';
 
+    /**
+     * @var string Nome de evento 'logout'.
+     */
     const EVENT_LOGOUT = 'logout';
 
+    /**
+     * @var string Nome de evento 'login_failed'.
+     */
     const EVENT_LOGIN_FAILED = 'login_failed';
 
+    /**
+     * @var string Nome de evento 'password_changed'.
+     */
     const EVENT_PASSWORD_CHANGED = 'password_changed';
 
+    /**
+     * @var string Nome de evento 'password_reset'.
+     */
     const EVENT_PASSWORD_RESET = 'password_reset';
 
+    /**
+     * @var string Nome de evento 'permission_changed'.
+     */
     const EVENT_PERMISSION_CHANGED = 'permission_changed';
 
+    /**
+     * @var string Nome de evento 'status_changed'.
+     */
     const EVENT_STATUS_CHANGED = 'status_changed';
 
+    /**
+     * @var string Nome de evento 'payment_created'.
+     */
     const EVENT_PAYMENT_CREATED = 'payment_created';
 
+    /**
+     * @var string Nome de evento 'payment_confirmed'.
+     */
     const EVENT_PAYMENT_CONFIRMED = 'payment_confirmed';
 
+    /**
+     * @var string Nome de evento 'payment_cancelled'.
+     */
     const EVENT_PAYMENT_CANCELLED = 'payment_cancelled';
 
+    /**
+     * @var string Nome de evento 'payment_refunded'.
+     */
     const EVENT_PAYMENT_REFUNDED = 'payment_refunded';
 
+    /**
+     * @var string Nome de evento 'webhook_received'.
+     */
     const EVENT_WEBHOOK_RECEIVED = 'webhook_received';
 
+    /**
+     * @var string Nome de evento 'queue_created'.
+     */
     const EVENT_QUEUE_CREATED = 'queue_created';
 
+    /**
+     * @var string Nome de evento 'queue_completed'.
+     */
     const EVENT_QUEUE_COMPLETED = 'queue_completed';
 
+    /**
+     * @var string Nome de evento 'queue_failed'.
+     */
     const EVENT_QUEUE_FAILED = 'queue_failed';
 
+    /**
+     * @var string Nome de evento 'security_denied'.
+     */
     const EVENT_SECURITY_DENIED = 'security_denied';
 
+    /**
+     * @var string Nome de evento 'exception'.
+     */
     const EVENT_EXCEPTION = 'exception';
 
+    /**
+     * @var string Nome de evento 'custom'.
+     */
     const EVENT_CUSTOM = 'custom';
 
     private static $table = '#__audit_logs';
@@ -524,11 +646,24 @@ class AuditHelper
         return (int) $registro->id;
     }
 
+    /**
+     * Liga ou desliga a auditoria; desligada, log() não grava nada e devolve 0.
+     *
+     * @param bool $enabled
+     * @return void
+     */
     public static function setEnabled($enabled)
     {
         self::$enabled = (bool) $enabled;
     }
 
+    /**
+     * Define a tabela de auditoria (padrão '#__audit_logs').
+     *
+     * @param string $table Nome com letras, números, '_' e '#'.
+     * @return void
+     * @throws InvalidArgumentException Se vazio ou com caracteres inválidos.
+     */
     public static function setTable($table)
     {
         $table = trim((string) $table);
@@ -544,16 +679,32 @@ class AuditHelper
         self::$table = $table;
     }
 
+    /**
+     * Define a conexão (DbConnectionHelper) usada pela tabela de auditoria.
+     *
+     * @param string|null $connection Nome da conexão; null usa a padrão.
+     * @return void
+     */
     public static function setConnection($connection)
     {
         self::$connection = $connection;
     }
 
+    /**
+     * Conexão da auditoria definida por setConnection().
+     *
+     * @return string|null
+     */
     public static function getConnection()
     {
         return self::$connection;
     }
 
+    /**
+     * ID (UUID v4) da requisição atual, gerado na primeira chamada e gravado em todos os registros.
+     *
+     * @return string
+     */
     public static function getRequestId()
     {
         if (self::$requestId === null) {
@@ -563,6 +714,13 @@ class AuditHelper
         return self::$requestId;
     }
 
+    /**
+     * Define o ID da requisição (cortado em 36 caracteres), por exemplo para casar com o LogHelper.
+     *
+     * @param string $requestId
+     * @return void
+     * @throws InvalidArgumentException Se vazio.
+     */
     public static function setRequestId($requestId)
     {
         $requestId = trim((string) $requestId);
@@ -574,6 +732,14 @@ class AuditHelper
         self::$requestId = self::limitarTexto($requestId, 36);
     }
 
+    /**
+     * Registra mais uma chave sensível a ser mascarada nos dados (normalizada em minúsculas, '-' e espaço viram '_').
+     *
+     * Chave vazia é ignorada.
+     *
+     * @param string $key Ex.: 'cpf'.
+     * @return void
+     */
     public static function addSensitiveKey($key)
     {
         $key = self::normalizarChave($key);
@@ -587,11 +753,26 @@ class AuditHelper
         }
     }
 
+    /**
+     * Mascara chaves sensíveis e corta textos longos dos dados, como é feito antes de gravar.
+     *
+     * @param mixed $dados Array, objeto ou valor.
+     * @return mixed Array sanitizado, null, ou texto cortado.
+     */
     public static function sanitize($dados)
     {
         return self::sanitizarDados($dados);
     }
 
+    /**
+     * Diferença entre dois conjuntos de dados (já sanitizados).
+     *
+     * Cada campo alterado vira ['antes' => x, 'depois' => y]; arrays aninhados geram diferenças aninhadas.
+     *
+     * @param array<string, mixed> $antes
+     * @param array<string, mixed> $depois
+     * @return array<string, mixed> Só os campos que mudaram.
+     */
     public static function diff(array $antes, array $depois)
     {
         return self::diferencaDados(
@@ -600,6 +781,19 @@ class AuditHelper
         );
     }
 
+    /**
+     * Grava um evento de auditoria.
+     *
+     * Opções ($opcoes) de log(): 'user' (array{id?: int, name?: string|null, username?: string|null}), 'before'/'after' (dados antes/depois;
+     * sensíveis são mascarados), 'metadata' (array), 'only_changes' (bool), 'request_id', 'category', 'level', 'status', 'entity_type',
+     * 'entity_id', 'parent_entity_type', 'parent_entity_id', 'ip_address', 'user_agent', 'request_method', 'request_uri', 'referer', 'description'.
+     *
+     * @param string $evento Nome do evento (letras, números e _ . : -); veja as constantes EVENT_*.
+     * @param array<string, mixed> $opcoes Opções do evento (veja acima).
+     * @return int ID do registro gravado, ou 0 se desligada ou se a gravação falhar (inclui evento inválido; nunca lança).
+     *
+     * @example AuditHelper::log('pedido_enviado', array('entity_type' => 'pedido', 'entity_id' => 15));
+     */
     public static function log($evento, array $opcoes = array())
     {
         if (!self::$enabled) {
@@ -706,6 +900,17 @@ class AuditHelper
         }
     }
 
+    /**
+     * Registra a criação de um registro (evento 'created', categoria 'crud').
+     *
+     * @param string $entityType Tipo da entidade (ex.: 'pedido').
+     * @param int|string $entityId ID da entidade.
+     * @param mixed $dadosDepois Dados criados.
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     *
+     * @example AuditHelper::created('pedido', $id, $dados);
+     */
     public static function created($entityType, $entityId, $dadosDepois = array(), array $opcoes = array())
     {
         $opcoes['entity_type'] = $entityType;
@@ -721,6 +926,18 @@ class AuditHelper
         return self::log(self::EVENT_CREATED, $opcoes);
     }
 
+    /**
+     * Registra a alteração de um registro (evento 'updated'), guardando só os campos que mudaram em metadata.changes.
+     *
+     * @param string     $entityType Tipo da entidade (ex.: 'pedido').
+     * @param int|string $entityId   ID da entidade.
+     * @param array<string, mixed> $dadosAntes
+     * @param array<string, mixed> $dadosDepois
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     *
+     * @example AuditHelper::updated('pedido', $id, $antes, $depois);
+     */
     public static function updated($entityType, $entityId, array $dadosAntes, array $dadosDepois, array $opcoes = array())
     {
         $opcoes['entity_type'] = $entityType;
@@ -738,6 +955,15 @@ class AuditHelper
         return self::log(self::EVENT_UPDATED, $opcoes);
     }
 
+    /**
+     * Registra a exclusão de um registro (evento 'deleted').
+     *
+     * @param string     $entityType Tipo da entidade (ex.: 'pedido').
+     * @param int|string $entityId   ID da entidade.
+     * @param mixed $dadosAntes Dados do registro excluído.
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function deleted($entityType, $entityId, $dadosAntes = array(), array $opcoes = array())
     {
         $opcoes['entity_type'] = $entityType;
@@ -753,6 +979,15 @@ class AuditHelper
         return self::log(self::EVENT_DELETED, $opcoes);
     }
 
+    /**
+     * Registra a restauração de um registro (evento 'restored').
+     *
+     * @param string     $entityType Tipo da entidade (ex.: 'pedido').
+     * @param int|string $entityId   ID da entidade.
+     * @param mixed $dadosDepois Dados restaurados.
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function restored($entityType, $entityId, $dadosDepois = array(), array $opcoes = array())
     {
         $opcoes['entity_type'] = $entityType;
@@ -768,6 +1003,14 @@ class AuditHelper
         return self::log(self::EVENT_RESTORED, $opcoes);
     }
 
+    /**
+     * Registra a visualização de um registro (evento 'viewed', categoria 'consulta').
+     *
+     * @param string     $entityType Tipo da entidade (ex.: 'pedido').
+     * @param int|string $entityId   ID da entidade.
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function viewed($entityType, $entityId, array $opcoes = array())
     {
         $opcoes['entity_type'] = $entityType;
@@ -782,6 +1025,15 @@ class AuditHelper
         return self::log(self::EVENT_VIEWED, $opcoes);
     }
 
+    /**
+     * Registra o envio de um arquivo (evento 'uploaded'); os dados do arquivo vão em 'after'.
+     *
+     * @param string     $entityType Tipo da entidade (ex.: 'pedido').
+     * @param int|string $entityId   ID da entidade.
+     * @param array<string, mixed> $arquivo Dados do arquivo (nome, tamanho...).
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function uploaded($entityType, $entityId, array $arquivo, array $opcoes = array())
     {
         $opcoes['entity_type'] = $entityType;
@@ -797,6 +1049,15 @@ class AuditHelper
         return self::log(self::EVENT_UPLOADED, $opcoes);
     }
 
+    /**
+     * Registra o download de um arquivo (evento 'downloaded'); os dados do arquivo vão em metadata.arquivo.
+     *
+     * @param string     $entityType Tipo da entidade (ex.: 'pedido').
+     * @param int|string $entityId   ID da entidade.
+     * @param array<string, mixed> $arquivo Dados do arquivo.
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function downloaded($entityType, $entityId, array $arquivo = array(), array $opcoes = array())
     {
         $opcoes['entity_type'] = $entityType;
@@ -819,6 +1080,14 @@ class AuditHelper
         return self::log(self::EVENT_DOWNLOADED, $opcoes);
     }
 
+    /**
+     * Registra uma exportação de dados (evento 'exported'); os detalhes vão em metadata.exportacao.
+     *
+     * @param string $entityType Tipo da entidade exportada.
+     * @param array<string, mixed> $dadosExportacao Detalhes (formato, filtros, total...).
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function exported($entityType, array $dadosExportacao = array(), array $opcoes = array())
     {
         $opcoes['entity_type'] = $entityType;
@@ -840,6 +1109,14 @@ class AuditHelper
         return self::log(self::EVENT_EXPORTED, $opcoes);
     }
 
+    /**
+     * Registra uma importação de dados (evento 'imported'); os detalhes vão em metadata.importacao.
+     *
+     * @param string $entityType Tipo da entidade importada.
+     * @param array<string, mixed> $dadosImportacao Detalhes (arquivo, total, erros...).
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function imported($entityType, array $dadosImportacao = array(), array $opcoes = array())
     {
         $opcoes['entity_type'] = $entityType;
@@ -861,6 +1138,18 @@ class AuditHelper
         return self::log(self::EVENT_IMPORTED, $opcoes);
     }
 
+    /**
+     * Registra a mudança de status de um registro (evento 'status_changed'), com o status anterior e o novo.
+     *
+     * @param string     $entityType Tipo da entidade (ex.: 'pedido').
+     * @param int|string $entityId   ID da entidade.
+     * @param mixed $statusAnterior
+     * @param mixed $statusNovo
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     *
+     * @example AuditHelper::statusChanged('pedido', $id, 'pendente', 'pago');
+     */
     public static function statusChanged($entityType, $entityId, $statusAnterior, $statusNovo, array $opcoes = array())
     {
         $opcoes['entity_type'] = $entityType;
@@ -882,6 +1171,16 @@ class AuditHelper
         return self::log(self::EVENT_STATUS_CHANGED, $opcoes);
     }
 
+    /**
+     * Registra um evento de pagamento; os dados vão em metadata.pagamento.
+     *
+     * @param string $evento Um de EVENT_PAYMENT_CREATED, _CONFIRMED, _CANCELLED, _REFUNDED; outro valor vira payment_created.
+     * @param string     $entityType Tipo da entidade (ex.: 'pedido').
+     * @param int|string $entityId   ID da entidade.
+     * @param array<string, mixed> $dadosPagamento
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function payment($evento, $entityType, $entityId, array $dadosPagamento = array(), array $opcoes = array())
     {
         $eventosPermitidos = array(
@@ -915,6 +1214,13 @@ class AuditHelper
         return self::log($evento, $opcoes);
     }
 
+    /**
+     * Registra uma ação bloqueada por segurança (categoria 'seguranca', nível warning, status 'denied').
+     *
+     * @param string $evento Nome do evento (ex.: AuditHelper::EVENT_SECURITY_DENIED).
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function securityDenied($evento, array $opcoes = array())
     {
         $opcoes['category'] = isset($opcoes['category'])
@@ -931,6 +1237,16 @@ class AuditHelper
         return self::log($evento, $opcoes);
     }
 
+    /**
+     * Registra um login (event 'login', ou 'login_failed' quando $sucesso é false).
+     *
+     * O usuário vem de $userId; nome e username podem vir em 'user_name' e 'user_username' de $opcoes.
+     *
+     * @param int $userId ID do usuário.
+     * @param bool $sucesso false registra 'login_failed' (nível warning, status failure).
+     * @param array<string, mixed> $opcoes Mesmas opções de log(). Aceita também 'user_name' e 'user_username'.
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function login($userId, $sucesso = true, array $opcoes = array())
     {
         $opcoes['user'] = array(
@@ -957,6 +1273,13 @@ class AuditHelper
         );
     }
 
+    /**
+     * Registra um logout (evento 'logout').
+     *
+     * @param int $userId ID do usuário.
+     * @param array<string, mixed> $opcoes Mesmas opções de log(); aceita também 'user_name' e 'user_username'.
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function logout($userId, array $opcoes = array())
     {
         $opcoes['user'] = array(
@@ -974,6 +1297,15 @@ class AuditHelper
         return self::log(self::EVENT_LOGOUT, $opcoes);
     }
 
+    /**
+     * Registra um evento da fila (entity_type 'queue_job'); os dados do job vão em metadata.job.
+     *
+     * @param string $evento Um de EVENT_QUEUE_CREATED, _COMPLETED, _FAILED; outro valor vira queue_created.
+     * @param int|string $jobId ID do job.
+     * @param array<string, mixed> $dadosJob
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function queue($evento, $jobId, array $dadosJob = array(), array $opcoes = array())
     {
         $eventosPermitidos = array(
@@ -1006,6 +1338,13 @@ class AuditHelper
         return self::log($evento, $opcoes);
     }
 
+    /**
+     * Registra uma exceção capturada (nível error, status failure); classe, código, mensagem, arquivo e linha vão em metadata.exception.
+     *
+     * @param Throwable $erro
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function exception(Throwable $erro, array $opcoes = array())
     {
         $metadata = isset($opcoes['metadata']) && is_array($opcoes['metadata'])
@@ -1035,11 +1374,24 @@ class AuditHelper
         return self::log(self::EVENT_EXCEPTION, $opcoes);
     }
 
+    /**
+     * Registra um evento próprio; equivale a log().
+     *
+     * @param string $evento Nome do evento.
+     * @param array<string, mixed> $opcoes Mesmas opções de log().
+     * @return int ID do registro gravado, ou 0 se a auditoria estiver desligada ou a gravação falhar (nunca lança).
+     */
     public static function custom($evento, array $opcoes = array())
     {
         return self::log($evento, $opcoes);
     }
 
+    /**
+     * Busca um registro de auditoria pelo ID.
+     *
+     * @param int $id
+     * @return object|null Linha do banco, ou null se não existir, o ID for inválido ou ocorrer erro (não lança).
+     */
     public static function find($id)
     {
         try {
@@ -1066,6 +1418,17 @@ class AuditHelper
         }
     }
 
+    /**
+     * Lista registros de auditoria, do mais recente para o mais antigo.
+     *
+     * Filtros: 'event', 'category', 'status', 'level', 'entity_type', 'entity_id', 'user_id' (int), 'request_id',
+     * 'date_start'/'date_end' (created_at, inclusive) e 'search' (busca em descrição, evento, entity_id e usuário).
+     *
+     * @param array<string, mixed> $filters Filtros (veja acima).
+     * @param int $limit Máximo de linhas (1 a 200).
+     * @param int $offset Quantas linhas pular.
+     * @return array<int, object> Linhas; array vazio em erro (não lança).
+     */
     public static function list(array $filters = array(), $limit = 50, $offset = 0)
     {
         try {
@@ -1142,6 +1505,14 @@ class AuditHelper
         }
     }
 
+    /**
+     * Conta registros de auditoria.
+     *
+     * Filtros aceitos: 'event', 'category', 'status', 'entity_type', 'entity_id', 'user_id' (os demais filtros de list() são ignorados aqui).
+     *
+     * @param array<string, mixed> $filters Filtros (veja acima).
+     * @return int Total; 0 em erro (não lança).
+     */
     public static function count(array $filters = array())
     {
         try {
@@ -1186,6 +1557,15 @@ class AuditHelper
         }
     }
 
+    /**
+     * Apaga registros de auditoria anteriores a uma data (exclusão definitiva, em lote).
+     *
+     * Apaga os mais antigos primeiro, até $limit registros por chamada; repita para limpar tudo.
+     *
+     * @param string $dateBefore Data/hora limite em formato SQL (created_at < data).
+     * @param int $limit Máximo de registros apagados (1 a 10000).
+     * @return int Quantidade apagada; 0 se nada foi apagado, a data for vazia ou ocorrer erro (não lança).
+     */
     public static function purge($dateBefore, $limit = 1000)
     {
         try {

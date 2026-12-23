@@ -9,7 +9,7 @@ if (!class_exists('PlatformHelper', false)) {
     require_once __DIR__ . '/PlatformHelper.php';
 }
 
-/*
+/**
  * Erro com mensagem segura para mostrar ao usuário ("O CSV está vazio",
  * "Coluna obrigatória não encontrada: cpf"). Outros erros (do PHP, do
  * banco) têm a mensagem registrada só no log.
@@ -18,7 +18,7 @@ class CsvHelperException extends RuntimeException
 {
 }
 
-/*
+/**
  * Leitura e importação de qualquer CSV.
  *
  * O helper descobre sozinho, em cada arquivo:
@@ -36,6 +36,10 @@ class CsvHelperException extends RuntimeException
  *   CsvHelper::preview()  → primeiras linhas já convertidas
  *   CsvHelper::import()   → gravar numa tabela (ou process() para
  *                           tratar os lotes no seu próprio código)
+ *
+ * Os métodos de leitura não lançam: devolvem o envelope padrão de retorno.
+ *
+ * @see docs/csv-helper.html
  */
 class CsvHelper
 {
@@ -2695,6 +2699,13 @@ class CsvHelper
      * Configuração
      * ================================================================= */
 
+    /**
+     * Define a pasta base dos CSVs (padrão: raiz do site). Caminhos relativos são resolvidos a partir dela.
+     *
+     * @param string $directory Caminho relativo à raiz do site ou absoluto dentro de JPATH_SITE.
+     * @return string Caminho absoluto resolvido.
+     * @throws RuntimeException Se a pasta ficar fora de JPATH_SITE.
+     */
     public static function setBaseDirectory($directory)
     {
         self::$defaultBaseDirectory = self::resolveBaseDirectory(
@@ -2704,6 +2715,11 @@ class CsvHelper
         return self::$defaultBaseDirectory;
     }
 
+    /**
+     * Pasta base atual dos CSVs.
+     *
+     * @return string Caminho absoluto.
+     */
     public static function getBaseDirectory()
     {
         return self::resolveBaseDirectory(
@@ -2711,6 +2727,13 @@ class CsvHelper
         );
     }
 
+    /**
+     * Define a categoria do log do helper (padrão: csv_helper). Caracteres fora de [a-zA-Z0-9_.-] viram '_'.
+     *
+     * @param string $category Nome da categoria.
+     * @return void
+     * @throws InvalidArgumentException Se estiver vazia.
+     */
     public static function setLogCategory($category)
     {
         $category = trim((string) $category);
@@ -2728,6 +2751,12 @@ class CsvHelper
         );
     }
 
+    /**
+     * Define a pasta do arquivo de log do helper.
+     *
+     * @param string $directory Caminho da pasta.
+     * @return string Caminho resolvido.
+     */
     public static function setLogDirectory($directory)
     {
         self::$logDirectory = self::resolveLogDirectory(
@@ -2737,6 +2766,13 @@ class CsvHelper
         return self::$logDirectory;
     }
 
+    /**
+     * Tamanho máximo, em bytes, de um CSV aceito (padrão 100 MB).
+     *
+     * @param int $bytes Limite em bytes.
+     * @return void
+     * @throws InvalidArgumentException Se for menor ou igual a zero.
+     */
     public static function setMaxFileSize($bytes)
     {
         $bytes = (int) $bytes;
@@ -2750,6 +2786,13 @@ class CsvHelper
         self::$maxFileSize = $bytes;
     }
 
+    /**
+     * Quantidade padrão de linhas por lote (padrão 500).
+     *
+     * @param int $chunkSize Linhas por lote.
+     * @return void
+     * @throws InvalidArgumentException Se for menor ou igual a zero.
+     */
     public static function setDefaultChunkSize($chunkSize)
     {
         $chunkSize = (int) $chunkSize;
@@ -2763,6 +2806,13 @@ class CsvHelper
         self::$defaultChunkSize = $chunkSize;
     }
 
+    /**
+     * Limite máximo de linhas por lote (padrão 5000).
+     *
+     * @param int $chunkSize Máximo de linhas por lote.
+     * @return void
+     * @throws InvalidArgumentException Se for menor ou igual a zero.
+     */
     public static function setMaxChunkSize($chunkSize)
     {
         $chunkSize = (int) $chunkSize;
@@ -2776,8 +2826,12 @@ class CsvHelper
         self::$maxChunkSize = $chunkSize;
     }
 
-    /*
+    /**
      * Delimitador fixo para todos os arquivos (null = detectar).
+     *
+     * @param string|null $delimiter Um caractere (ex.: ';' ou ','); null ou '' volta a detectar.
+     * @return void
+     * @throws InvalidArgumentException Se o delimitador for inválido.
      */
     public static function setDefaultDelimiter($delimiter)
     {
@@ -2790,8 +2844,14 @@ class CsvHelper
      * API pública: detecção
      * ================================================================= */
 
-    /*
-     * 'UTF-8', 'UTF-16LE', 'UTF-16BE' ou 'Windows-1252'.
+    /**
+     * Codificação do arquivo: 'UTF-8', 'UTF-16LE', 'UTF-16BE' ou 'Windows-1252'.
+     *
+     * Nunca lança: em falha registra no log e devolve 'UTF-8'.
+     *
+     * @param string $path Caminho do CSV, relativo à pasta base.
+     * @param string|null $baseDirectory Pasta base; null usa setBaseDirectory().
+     * @return string
      */
     public static function detectEncoding($path, $baseDirectory = null)
     {
@@ -2812,6 +2872,16 @@ class CsvHelper
         }
     }
 
+    /**
+     * Delimitador detectado (';', ',', tab ou '|'), incluindo a linha "sep=;" do Excel.
+     *
+     * Nunca lança: em falha registra no log e devolve ';'.
+     *
+     * @param string $path Caminho do CSV, relativo à pasta base.
+     * @param string|null $baseDirectory Pasta base; null usa setBaseDirectory().
+     * @param array<string, mixed> $options Opções de leitura (veja analyze()).
+     * @return string
+     */
     public static function detectDelimiter($path, $baseDirectory = null, array $options = array())
     {
         try {
@@ -2832,11 +2902,25 @@ class CsvHelper
         }
     }
 
-    /*
-     * Tudo o que foi entendido do arquivo, para mostrar ao usuário antes
-     * de importar: codificação, delimitador, linha do cabeçalho, colunas
-     * (nome original, nome para o banco, tipo, exemplos), avisos e, com
-     * 'columns', o casamento com as colunas esperadas.
+    /**
+     * Tudo o que foi entendido do arquivo, para mostrar ao usuário antes de importar.
+     *
+     * data traz: codificação, delimitador, linha do cabeçalho, colunas (nome original, nome para o banco, tipo, exemplos),
+     * avisos, 'sampled_rows' e, com 'columns', o casamento com as colunas esperadas ('matches', 'missing_columns', 'unused_columns').
+     * Nunca lança: em falha devolve success = false.
+     * Opções de leitura (array<string, mixed>): 'encoding', 'delimiter', 'enclosure', 'escape' (força o dialeto; padrão = detectar),
+     * 'candidates' (delimitadores a testar), 'has_header' (bool), 'header_row' (int, linha do cabeçalho),
+     * 'columns' (nomes esperados, com correspondência aproximada), 'match_threshold' (float, padrão 0.8), 'keep_unmatched' (bool),
+     * 'labels', 'messages', 'mapping' (['Título no CSV' => 'nome_banco']), 'types' (['coluna' => 'int|decimal|date|datetime|bool|string']),
+     * 'convert' (bool), 'empty_as_null' (bool, padrão true), 'required_headers', 'required_columns',
+     * 'max_file_size' (int), 'original_name' (string), 'allowed_extensions' (string[]), 'allowed_mimes' (string[]).
+     *
+     * @param string $path Caminho do CSV, relativo à pasta base.
+     * @param string|null $baseDirectory Pasta base; null usa setBaseDirectory().
+     * @param array<string, mixed> $options Veja as opções acima.
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: array}
+     *
+     * @example CsvHelper::analyze('uploads/clientes.csv');
      */
     public static function analyze($path, $baseDirectory = null, array $options = array())
     {
@@ -2865,6 +2949,18 @@ class CsvHelper
         }
     }
 
+    /**
+     * Lê só o cabeçalho (com a detecção de codificação e delimitador do analyze()), sem processar as linhas.
+     *
+     * Útil para montar a tela de "qual coluna é qual" antes da importação. Nunca lança.
+     *
+     * @param string $path Caminho do CSV, relativo à pasta base.
+     * @param string|null $baseDirectory Pasta base; null usa setBaseDirectory().
+     * @param array<string, mixed> $options Opções de leitura (veja analyze()).
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: array}
+     *
+     * @example CsvHelper::headers('importacoes/clientes.csv');
+     */
     public static function headers($path, $baseDirectory = null, array $options = array())
     {
         try {
@@ -2889,11 +2985,20 @@ class CsvHelper
         }
     }
 
-    /*
-     * Primeiras linhas de dados. Cada linha traz 'raw' (células como
-     * estão), 'mapped' (por nome de coluna, como texto) e 'converted'
-     * (valores já convertidos pelos tipos detectados ou declarados),
-     * com 'errors' quando algum valor não pôde ser convertido.
+    /**
+     * Primeiras linhas de dados, já convertidas.
+     *
+     * Em data['rows'], cada linha traz 'line', 'raw' (células como estão), 'mapped' (por nome de coluna, como texto)
+     * e 'converted' (valores convertidos pelos tipos detectados ou declarados), com 'errors' quando algum valor não pôde ser convertido.
+     * Nunca lança.
+     *
+     * @param string $path Caminho do CSV, relativo à pasta base.
+     * @param string|null $baseDirectory Pasta base; null usa setBaseDirectory().
+     * @param int $limit Linhas a devolver (limitado entre 1 e 100).
+     * @param array<string, mixed> $options Opções de leitura (veja analyze()).
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: array}
+     *
+     * @example CsvHelper::preview('uploads/clientes.csv', null, 5);
      */
     public static function preview($path, $baseDirectory = null, $limit = 10, array $options = array())
     {
@@ -2972,16 +3077,30 @@ class CsvHelper
      * API pública: processamento
      * ================================================================= */
 
-    /*
-     * Lê o CSV inteiro em lotes e entrega cada lote ao $callback:
+    /**
+     * Lê o CSV inteiro em lotes e entrega cada lote ao $callback.
      *
-     *   function (array $lote, array $relatorio) { ... }
+     * Assinatura do callback: function (array $lote, array $relatorio) { ... }, com
+     * $lote = array(array('line' => 12, 'data' => array(...), 'raw' => array(...)), ...).
+     * Nunca lança: o relatório (contagens, erros, avisos) vem em data, com success = false se houve erros.
+     * Opções de process() (além das de leitura acima): 'transform' (callable($data, $line, $raw): array|false; false ignora a linha),
+     * 'rules' (regras do ValidationHelper), 'validate_row' (callable($data, $line, $raw): true|false|string),
+     * 'chunk_size' (int, padrão 500, limitado por setMaxChunkSize()), 'stop_on_error' (bool), 'max_errors' (int, padrão 1000),
+     * 'enforce_column_count' (bool), 'on_chunk' e 'on_progress' (callables chamados a cada lote).
+     * Opções de leitura (array<string, mixed>): 'encoding', 'delimiter', 'enclosure', 'escape' (força o dialeto; padrão = detectar),
+     * 'candidates' (delimitadores a testar), 'has_header' (bool), 'header_row' (int, linha do cabeçalho),
+     * 'columns' (nomes esperados, com correspondência aproximada), 'match_threshold' (float, padrão 0.8), 'keep_unmatched' (bool),
+     * 'labels', 'messages', 'mapping' (['Título no CSV' => 'nome_banco']), 'types' (['coluna' => 'int|decimal|date|datetime|bool|string']),
+     * 'convert' (bool), 'empty_as_null' (bool, padrão true), 'required_headers', 'required_columns',
+     * 'max_file_size' (int), 'original_name' (string), 'allowed_extensions' (string[]), 'allowed_mimes' (string[]).
      *
-     * $lote = array(array('line' => 12, 'data' => array(...), 'raw' => array(...)), ...)
+     * @param string $path Caminho do CSV, relativo à pasta base.
+     * @param callable(array<int, array{line: int, data: array<string, mixed>, raw: array}> $lote, array<string, mixed> $relatorio): mixed $callback Recebe cada lote.
+     * @param string|null $baseDirectory Pasta base; null usa setBaseDirectory().
+     * @param array<string, mixed> $options Veja as opções acima.
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: array} data traz file, delimiter, encoding, headers, header_line, columns, warnings, total_rows, processed_rows, success_rows, skipped_rows, errors_count, errors, started_at e finished_at.
      *
-     * Opções principais: header_row, columns, mapping, types, convert,
-     * empty_as_null, transform, rules, validate_row, required_headers,
-     * required_columns, chunk_size, stop_on_error, max_errors.
+     * @example CsvHelper::process('vendas.csv', function (array $lote) { foreach ($lote as $l) { salvar($l['data']); } }, null, ['chunk_size' => 100]);
      */
     public static function process($path, $callback, $baseDirectory = null, array $options = array())
     {
@@ -3309,32 +3428,25 @@ class CsvHelper
         return 'string';
     }
 
-    /*
-     * Importa o CSV para uma tabela, usando OrmTables e
-     * DbTransactionHelper.
+    /**
+     * Importa o CSV para uma tabela, usando OrmTables e DbTransactionHelper.
      *
-     * Opções (além das de process()):
-     * - connection:  conexão do DbConnectionHelper (padrão: Joomla);
-     * - mode:        'insert' (padrão) ou 'upsert' (atualiza se existir);
-     * - unique_by:   coluna(s) que identificam o registro no upsert;
-     * - defaults:    valores fixos para todas as linhas
-     *                (ex.: array('importacao_id' => 15));
-     * - dry_run:     true = só lê, converte e valida, sem gravar;
-     * - atomic:      true = tudo ou nada (qualquer erro desfaz tudo);
-     * - orm:         opções do OrmTables (casts, primaryKey...).
-     * - bulk:            true = cada lote (chunk_size) vira UM INSERT
-     *                    multi-linha (OrmBase::insertMany). Muito mais
-     *                    rápido em arquivos grandes; um erro no banco
-     *                    descarta o lote inteiro, e não só a linha.
-     *                    Só no mode 'insert'. Padrão: false.
-     * - truncate_before: true = apaga todas as linhas da tabela antes de
-     *                    gravar, na mesma transação (exige atomic).
-     *                    Com orm.softDeletes, só marca deleted_at.
-     *                    Padrão: false.
+     * Os valores são convertidos pelos tipos da própria tabela (convert = true por padrão). Sem 'bulk', cada linha é gravada
+     * num savepoint: uma linha com erro é registrada no relatório sem desfazer as outras do lote.
+     * Além das opções de process() e de leitura: 'connection' (string, conexão do DbConnectionHelper; padrão Joomla),
+     * 'mode' ('insert' padrão ou 'upsert'), 'unique_by' (string|string[], obrigatório no upsert), 'defaults' (array, valores fixos
+     * para todas as linhas), 'dry_run' (bool, só lê/converte/valida), 'atomic' (bool, tudo ou nada), 'orm' (opções do OrmTables),
+     * 'bulk' (bool, um INSERT multi-linha por lote; só em insert; um erro descarta o lote), 'truncate_before' (bool, apaga a tabela
+     * antes na mesma transação; exige atomic), 'use_table_types' (bool, padrão true).
+     * Nunca lança. data acrescenta: table, mode, dry_run, inserted_rows, updated_rows, rolled_back, truncated, ignored_columns.
      *
-     * Os valores são convertidos pelos tipos detectados (convert = true
-     * por padrão). Sem bulk, cada linha é gravada num savepoint: uma linha
-     * com erro é registrada no relatório sem desfazer as outras do lote.
+     * @param string $path Caminho do CSV, relativo à pasta base.
+     * @param string $table Tabela de destino (aceita #__).
+     * @param string|null $baseDirectory Pasta base; null usa setBaseDirectory().
+     * @param array<string, mixed> $options Veja as opções acima.
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: array}
+     *
+     * @example CsvHelper::import('uploads/cooperados.csv', '#__cooperados', null, ['mode' => 'upsert', 'unique_by' => 'cpf']);
      */
     public static function import($path, $table, $baseDirectory = null, array $options = array())
     {
@@ -3695,10 +3807,21 @@ class CsvHelper
         return $value;
     }
 
-    /*
-     * Grava um CSV com as linhas rejeitadas. Com 'reimportable' => true,
-     * cada coluna da linha original vira uma coluna do arquivo (mais
-     * "linha" e "erro"), para o usuário corrigir e importar de novo.
+    /**
+     * Grava um CSV com as linhas rejeitadas.
+     *
+     * Com 'reimportable' => true, cada coluna da linha original vira uma coluna do arquivo (mais "linha" e "erro"),
+     * para o usuário corrigir e importar de novo. Valores que o Excel leria como fórmula ganham um apóstrofo na frente.
+     * Opções (array<string, mixed>): 'delimiter' (padrão ';'), 'enclosure' (padrão '"'), 'utf8_bom' (bool, padrão true), 'reimportable' (bool).
+     * Nunca lança. Em sucesso, data traz path, relative_path, file_name e total_errors.
+     *
+     * @param string $destinationPath Caminho do CSV a criar, relativo à pasta base.
+     * @param array<int, array{line?: int, message?: string, data?: array}> $errors Erros do relatório de process()/import() (data['errors']).
+     * @param string|null $baseDirectory Pasta base; null usa setBaseDirectory().
+     * @param array<string, mixed> $options Veja as opções acima.
+     * @return array{success: bool, status: string, mensagem: string, data: array<string, mixed>, errors: array}
+     *
+     * @example CsvHelper::writeRejectedCsv('exportacoes/rejeitados.csv', $r['errors'], 'administrator/tmp');
      */
     public static function writeRejectedCsv($destinationPath, array $errors, $baseDirectory = null, array $options = array())
     {
