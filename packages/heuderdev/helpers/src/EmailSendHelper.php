@@ -2165,17 +2165,26 @@ class EmailSendHelper
 
     private static function log(string $level, string $text, array $config, array $message)
     {
-        if (!class_exists('LogHelper', false) || !method_exists('LogHelper', $level)) {
-            return;
-        }
+        // O log nunca interfere no envio. Ele roda dentro do try de send():
+        // um erro aqui (LogHelper ausente com autoload ativo, por exemplo)
+        // viraria "falha ao enviar" e o failover mandaria o e-mail de novo.
+        try {
+            // Com autoload (Composer ou IncludeHelper::registerAutoloader()),
+            // o LogHelper é carregado aqui mesmo que ninguém o tenha usado antes.
+            if (!class_exists('LogHelper') || !method_exists('LogHelper', $level)) {
+                return;
+            }
 
-        LogHelper::$level($text, 'mail', [
-            'connection' => $config['name'] ?? '',
-            'driver' => $config['driver'] ?? '',
-            'to' => isset($message['to']) && is_array($message['to']) ? implode(', ', array_keys($message['to'])) : '',
-            'subject' => $message['subject'] ?? '',
-            'anexos' => isset($message['attachments']) ? count($message['attachments']) : 0,
-        ]);
+            LogHelper::$level($text, 'mail', [
+                'connection' => $config['name'] ?? '',
+                'driver' => $config['driver'] ?? '',
+                'to' => isset($message['to']) && is_array($message['to']) ? implode(', ', array_keys($message['to'])) : '',
+                'subject' => $message['subject'] ?? '',
+                'anexos' => isset($message['attachments']) ? count($message['attachments']) : 0,
+            ]);
+        } catch (Throwable $error) {
+            // Sem log; o resultado do envio continua o mesmo.
+        }
     }
 
     private static function result(bool $success, string $message, array $data = [], array $errors = []): array
